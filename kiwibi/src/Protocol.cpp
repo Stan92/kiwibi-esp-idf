@@ -208,6 +208,16 @@ namespace kiwibi {
         return Write(json);
     }
 
+    std::string WritePhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
+                           const uint8_t* jpeg, size_t size)
+    {
+        std::string message = WriteReport(id, at, type, data);
+        message.reserve(message.size() + 1 + size);
+        message += '\n';
+        message.append(reinterpret_cast<const char*>(jpeg), size);
+        return message;
+    }
+
     std::string WriteReply(bool done, const std::string& error)
     {
         const Json json(cJSON_CreateObject());

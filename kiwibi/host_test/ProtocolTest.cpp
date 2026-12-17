@@ -62,6 +62,9 @@ int main()
           "sans heure, et capteur en panne omis");
     Check(WriteMeasures("m1", 0, {{"temperature", NAN}}).empty(), "rien a envoyer");
     Check(WriteReport("e1", 0, "motion", {{"score", "84"}}) == R"({"id":"e1","type":"motion","data":{"score":"84"}})", "evenement ecrit");
+    const uint8_t jpeg[] = {0xFF, 0xD8, 0xFF, 0x00, '\n', 0x01};
+    Check(WritePhoto("p1", 0, "person", {{"score", "66"}}, jpeg, sizeof(jpeg)) ==
+              R"({"id":"p1","type":"person","data":{"score":"66"}})" + std::string("\n\xFF\xD8\xFF\0\n\x01", 7), "photo ecrite");
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0", {"notify", "switch"}, {{"switch", "on"}}) ==

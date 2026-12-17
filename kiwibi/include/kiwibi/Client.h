@@ -15,7 +15,7 @@
 // Les noms (« temperature », « switch »…) sont ceux du catalogue de Kiwibi. En ajouter un
 // ne demande pas de modifier ce composant.
 //
-// Start, Stop, Measure et Report s'appellent depuis une seule et même tâche. SetState peut
+// Start, Stop, Measure, Report et SendPhoto s'appellent depuis une seule et même tâche. SetState peut
 // aussi l'être depuis la fonction d'un ordre.
 //
 // Chaque message est chiffré avec le secret de la carte, dans une liaison elle-même
@@ -46,6 +46,9 @@ namespace kiwibi {
     // la main vite, et protéger ce qu'elle partage.
     using OrderHandler = std::function<Result(const Fields& data)>;
 
+    // La réponse de Kiwibi à une photo. Exécutée elle aussi dans la tâche du client MQTT.
+    using PhotoHandler = std::function<void(const std::string& id, bool stored)>;
+
     class Client
     {
     public:
@@ -68,6 +71,17 @@ namespace kiwibi {
         // mémoire ; ils sont renvoyés tant que Kiwibi n'a pas répondu qu'il les a rangés.
         void Measure(const Values& values);
         void Report(const std::string& type, const Fields& data = {});
+
+        // Un événement et son image JPEG (256 Ko au plus). "id" la désigne, et "at" dit quand elle
+        // a été prise (secondes depuis 1970, 0 si l'heure est inconnue).
+        // Contrairement à Report, la photo n'est PAS gardée en mémoire : c'est à la carte de la
+        // garder, et de la renvoyer avec le même id tant que la réponse n'est pas arrivée. Reçue
+        // deux fois, elle ne compte qu'une fois. false : elle n'est pas partie.
+        bool SendPhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
+                       const uint8_t* jpeg, size_t size);
+
+        // À déclarer avant Start. Rangée ou refusée, la photo n'a plus à être envoyée.
+        void OnPhotoAnswered(PhotoHandler handler);
 
         // L'état des actionneurs et des réglages, montré dans Kiwibi : SetState({{"switch", "on"}}).
         // La valeur d'un ordre porte son nom, ou « ordre_paramètre » s'il en a plusieurs :

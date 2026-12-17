@@ -10,15 +10,16 @@ Your program keeps its sensors and actuators. The component handles the rest: co
 |---|---|
 | sends **measurements**: temperature, humidity, light… | stores them and draws charts |
 | reports **events**: motion, open window… | shows them in a log |
+| sends **photos** | stores them encrypted, shows them, then deletes them after a configurable delay |
 | executes **commands**: switch on, show a message, restart… | displays the right button or form |
 | publishes its **settings**: volume, brightness, alarm… | shows them and lets you change them |
 
-> **Project status**: version 0.1, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
+> **Project status**: version 0.2, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
 
 ## Requirements
 
 - ESP-IDF 5.3 or later. Built with version **6.1.1**; other versions have not been tried.
-- An ESP32 board connected to the Internet or to your local network. Tested on **ESP32-P4**; the example is built for **ESP32-S3**.
+- An ESP32 board connected to the Internet or to your local network. Tested on **ESP32-P4** and **ESP32-S3**.
 - A **connection code**, given by Kiwibi when you add a device.
 
 The comments in the source code are in French.
@@ -32,7 +33,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.1.0
+    version: v0.2.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -94,6 +95,8 @@ idf.py build flash monitor
 | `IsConnected()` | tells whether the board is currently connected |
 | `Measure(values)` | sends numbers |
 | `Report(name, data)` | reports an event; the data is optional |
+| `SendPhoto(id, time, name, data, image, size)` | sends an event with its JPEG photo, 256 KB at most |
+| `OnPhotoAnswered(function)` | tells whether a photo was stored or rejected |
 | `SetState(values)` | publishes the state of actuators and settings. Sends nothing if nothing changed |
 
 ### Names
@@ -101,7 +104,7 @@ idf.py build flash monitor
 Names come from the Kiwibi catalogue, where each quantity has its unit, so the unit is never sent.
 
 - **Measurements**: `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
-- **Events**: `motion`, `gas_alarm`, `window_open`, `air_poor`.
+- **Events**: `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
 - **Commands**: `notify`, `drawing`, `switch`, `reboot`, `shutdown`, `ask`, and settings such as `volume`, `brightness` or `alarm`.
 
 Two sensors of the same quantity on one board are told apart with a dot: `temperature.outside`. Adding names to the catalogue does not require changing this component.
@@ -119,7 +122,7 @@ Also call `SetState` when the setting is changed on the board itself: Kiwibi alw
 
 ### Good to know
 
-- Call `Start`, `Stop`, `Measure` and `Report` from one single task. `SetState` may also be called from a command's function.
+- Call `Start`, `Stop`, `Measure`, `Report` and `SendPhoto` from one single task. `SetState` may also be called from a command's function.
 - A command's function runs in the MQTT client's task: it must return quickly, and protect whatever it shares with the rest of the program.
 - For `reboot`, record the request and restart a little later, so that the reply has time to leave.
 - Set the board's clock (SNTP): otherwise Kiwibi uses the time of reception, and the board cannot discard an outdated command.
@@ -129,6 +132,8 @@ Also call `SetState` when the setting is changed on the board itself: Kiwibi alw
 Measurements and events wait in RAM, with their own time, until Kiwibi confirms that it has stored them. The last 60 are kept, which is one hour at one per minute. Restarting the board clears them.
 
 A message received twice counts only once, and a command that was already executed is not run again (the last 16 are remembered, until the board restarts).
+
+**Photos are the exception**: too large to wait in RAM, they are not kept by the component. Keep them on the board, for instance on a microSD card, and send them again with the same `id` until `OnPhotoAnswered` has given an answer. Send only one at a time.
 
 ## Kiwibi stays optional
 
@@ -150,6 +155,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 | `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<board>/events` | board → server | `{"id":"…","at":"…","type":"motion","data":{}}` |
+| `kiwibi/v1/<board>/photos` | board → server | the same JSON as an event, a line feed, then the JPEG image as is |
 | `kiwibi/v1/<board>/acks/<id>` | server → board | `{"status":"stored"}` or `{"status":"rejected","reason":"…"}` |
 | `kiwibi/v1/<board>/commands/<id>` | server → board | `{"type":"switch","expiresAt":"…","data":{"state":"on"}}` |
 | `kiwibi/v1/<board>/replies/<id>` | board → server | `{"status":"done"}` or `{"status":"failed","error":"…"}` |

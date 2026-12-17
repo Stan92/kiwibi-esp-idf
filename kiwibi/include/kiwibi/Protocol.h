@@ -54,6 +54,9 @@ namespace kiwibi {
     // l'heure de réception.
     std::string WriteMeasures(const std::string& id, int64_t at, const Values& values);
     std::string WriteReport(const std::string& id, int64_t at, const std::string& type, const Fields& data);
+    // Un événement et son image, dans un seul message : le JSON, un retour à la ligne, l'image.
+    std::string WritePhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
+                           const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
     // capabilities : les ordres que la carte comprend.
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state);

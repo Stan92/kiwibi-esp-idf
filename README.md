@@ -10,15 +10,16 @@ Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du 
 |---|---|
 | envoie des **mesures** : température, humidité, lumière… | les range et trace leurs courbes |
 | signale des **événements** : mouvement, fenêtre ouverte… | les montre dans un journal |
+| envoie des **photos** | les garde chiffrées, les montre, puis les efface après un délai réglable |
 | exécute des **ordres** : allumer, afficher un message, redémarrer… | montre le bouton ou le formulaire qui convient |
 | annonce ses **réglages** : volume, luminosité, réveil… | les affiche et permet de les changer |
 
-> **État du projet** : version 0.1, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
+> **État du projet** : version 0.2, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
 
 ## Ce qu'il faut
 
 - ESP-IDF 5.3 ou plus récent. Compilé avec la version **6.1.1** ; les autres n'ont pas été essayées.
-- Une carte ESP32 avec une connexion à Internet ou au réseau local. Essayé sur **ESP32-P4** ; l'exemple est compilé pour **ESP32-S3**.
+- Une carte ESP32 avec une connexion à Internet ou au réseau local. Essayé sur **ESP32-P4** et **ESP32-S3**.
 - Un **code de connexion**, donné par Kiwibi quand on y ajoute un appareil.
 
 ## Installation
@@ -30,7 +31,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.1.0
+    version: v0.2.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -92,6 +93,8 @@ idf.py build flash monitor
 | `IsConnected()` | dit si la carte est reliée en ce moment |
 | `Measure(valeurs)` | envoie des nombres |
 | `Report(nom, données)` | signale un événement ; les données sont facultatives |
+| `SendPhoto(id, heure, nom, données, image, taille)` | envoie un événement et sa photo JPEG, de 256 Ko au plus |
+| `OnPhotoAnswered(fonction)` | dit si une photo a été rangée ou refusée |
 | `SetState(valeurs)` | annonce l'état des actionneurs et des réglages. N'envoie rien si rien n'a changé |
 
 ### Les noms
@@ -99,7 +102,7 @@ idf.py build flash monitor
 Les noms sont ceux du catalogue de Kiwibi, où chaque grandeur a son unité : elle n'est donc jamais envoyée.
 
 - **Mesures** : `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
-- **Événements** : `motion`, `gas_alarm`, `window_open`, `air_poor`.
+- **Événements** : `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
 - **Ordres** : `notify`, `drawing`, `switch`, `reboot`, `shutdown`, `ask`, et des réglages comme `volume`, `brightness` ou `alarm`.
 
 Deux capteurs de la même grandeur sur une carte se distinguent par un point : `temperature.outside`. En ajouter au catalogue ne demande pas de modifier ce composant.
@@ -117,7 +120,7 @@ Appelez `SetState` aussi quand le réglage change sur la carte elle-même : Kiwi
 
 ### À savoir
 
-- `Start`, `Stop`, `Measure` et `Report` s'appellent depuis une seule et même tâche. `SetState` peut aussi l'être depuis la fonction d'un ordre.
+- `Start`, `Stop`, `Measure`, `Report` et `SendPhoto` s'appellent depuis une seule et même tâche. `SetState` peut aussi l'être depuis la fonction d'un ordre.
 - La fonction d'un ordre s'exécute dans la tâche du client MQTT : elle doit rendre la main vite, et protéger ce qu'elle partage avec le reste du programme.
 - Pour `reboot`, notez la demande et redémarrez un peu plus tard, afin que la réponse ait le temps de partir.
 - Mettez la carte à l'heure (SNTP) : sinon, Kiwibi prend l'heure de réception, et la carte ne peut pas écarter un ordre trop ancien.
@@ -127,6 +130,8 @@ Appelez `SetState` aussi quand le réglage change sur la carte elle-même : Kiwi
 Les mesures et les événements attendent en mémoire vive, avec leur heure, jusqu'à ce que Kiwibi confirme qu'il les a rangés. Les 60 derniers envois sont gardés, soit une heure à un envoi par minute. Un redémarrage de la carte les efface.
 
 Un envoi reçu deux fois ne compte qu'une fois, et un ordre déjà exécuté n'est pas recommencé (les 16 derniers sont retenus, jusqu'au redémarrage).
+
+**Les photos font exception** : trop grosses pour attendre en mémoire vive, elles ne sont pas gardées par le composant. Gardez-les sur la carte, par exemple sur une microSD, et renvoyez-les avec le même `id` tant que `OnPhotoAnswered` n'a pas donné de réponse. Envoyez-en une seule à la fois.
 
 ## Kiwibi reste facultatif
 
@@ -148,6 +153,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 | `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<carte>/events` | carte → serveur | `{"id":"…","at":"…","type":"motion","data":{}}` |
+| `kiwibi/v1/<carte>/photos` | carte → serveur | le même JSON qu'un événement, un retour à la ligne, puis l'image JPEG telle quelle |
 | `kiwibi/v1/<carte>/acks/<id>` | serveur → carte | `{"status":"stored"}` ou `{"status":"rejected","reason":"…"}` |
 | `kiwibi/v1/<carte>/commands/<id>` | serveur → carte | `{"type":"switch","expiresAt":"…","data":{"state":"on"}}` |
 | `kiwibi/v1/<carte>/replies/<id>` | carte → serveur | `{"status":"done"}` ou `{"status":"failed","error":"…"}` |

@@ -73,6 +73,7 @@ namespace kiwibi {
         std::string version;
 
         std::vector<std::pair<std::string, OrderHandler>> handlers;   // fixée avant Start, donc lue sans verrou
+        PhotoHandler onPhoto;                           // de même
         std::deque<Executed> executed;                  // à la tâche MQTT seule
 
         std::mutex lock;   // protège ce qui suit. Jamais gardé pendant un appel au client MQTT.
@@ -80,17 +81,16 @@ namespace kiwibi {
         Fields states;
 
         // Chiffre, puis rend la main tout de suite : c'est la tâche MQTT qui envoie.
-        void Publish(const std::string& topic, const std::string& payload, bool retain = false)
+        // false : pas de liaison, ou plus assez de mémoire.
+        bool Publish(const std::string& topic, const std::string& payload, bool retain = false)
         {
             if (!connected.load())
             {
-                return;
+                return false;
             }
             const std::string closed = cipher.Close(topic, payload);
-            if (!closed.empty())
-            {
-                esp_mqtt_client_enqueue(client, topic.c_str(), closed.data(), static_cast<int>(closed.size()), 1, retain, true);
-            }
+            return !closed.empty() &&
+                   esp_mqtt_client_enqueue(client, topic.c_str(), closed.data(), static_cast<int>(closed.size()), 1, retain, true) >= 0;
         }
 
         void PublishStatus()
@@ -163,8 +163,15 @@ namespace kiwibi {
             {
                 ESP_LOGW(TAG, "Envoi refuse : %s", ack->reason.c_str());
             }
-            std::lock_guard<std::mutex> guard(lock);
-            std::erase_if(waiting, [&](const Waiting& message) { return message.id == id; });
+            size_t known = 0;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                known = std::erase_if(waiting, [&](const Waiting& message) { return message.id == id; });
+            }
+            if (known == 0 && onPhoto)   // pas gardé ici : c'est une photo
+            {
+                onPhoto(id, ack->stored);
+            }
         }
 
         void OnOrderReceived(const std::string& id, const std::string& payload)
@@ -357,6 +364,14 @@ namespace kiwibi {
         const std::string id = NewId();
         state_->Keep(id, "events", WriteReport(id, Clock(), type, data));
     }
+
+    bool Client::SendPhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
+                           const uint8_t* jpeg, size_t size)
+    {
+        return IsConnected() && state_->Publish(state_->prefix + "photos", WritePhoto(id, at, type, data, jpeg, size));
+    }
+
+    void Client::OnPhotoAnswered(PhotoHandler handler) { state_->onPhoto = std::move(handler); }
 
     void Client::SetState(const Fields& values)
     {
