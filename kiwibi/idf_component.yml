@@ -1,0 +1,9 @@
+version: "0.1.0"
+description: Connects an ESP32 board to Kiwibi (measurements, events, commands, settings) over encrypted MQTT.
+url: https://github.com/Stan92/kiwibi-esp-idf
+repository: https://github.com/Stan92/kiwibi-esp-idf.git
+license: MIT
+dependencies:
+  idf: ">=5.3"
+  espressif/mqtt: "^1.0"
+  espressif/cjson: "^1.7"

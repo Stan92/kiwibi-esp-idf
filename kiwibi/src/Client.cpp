@@ -1,0 +1,378 @@
+#include "kiwibi/Client.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <ctime>
+#include <deque>
+#include <mutex>
+#include <vector>
+
+#include "kiwibi/Cipher.h"
+
+#include "esp_crt_bundle.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "mqtt_client.h"
+
+namespace kiwibi {
+
+    namespace {
+
+        const char* const TAG = "kiwibi";
+
+        constexpr size_t kMaxWaiting = 60;         // envois gardés en mémoire, hors ligne : une heure à un par minute
+        constexpr size_t kMaxExecuted = 16;        // ordres dont on retient la réponse
+        constexpr int64_t kResendMs = 60 * 1000;   // sans accusé après ce délai, on renvoie
+        constexpr int kBufferBytes = 4096;
+        constexpr const char* kOffline = "{\"online\":false}";
+
+        int64_t NowMs() { return esp_timer_get_time() / 1000; }
+
+        // L'heure, ou 0 tant que la carte ne la connaît pas : elle se croit alors en 1970.
+        int64_t Clock()
+        {
+            const int64_t now = time(nullptr);
+            return now > 1700000000 ? now : 0;
+        }
+
+        std::string NewId()
+        {
+            char text[33];
+            snprintf(text, sizeof(text), "%08lx%08lx%08lx%08lx", static_cast<unsigned long>(esp_random()),
+                     static_cast<unsigned long>(esp_random()), static_cast<unsigned long>(esp_random()),
+                     static_cast<unsigned long>(esp_random()));
+            return text;
+        }
+
+    } // namespace
+
+    struct Client::State
+    {
+        struct Waiting
+        {
+            std::string id;
+            const char* topic;    // « telemetry » ou « events »
+            std::string payload;
+            int64_t sentAt = 0;   // 0 : pas encore parti
+        };
+        struct Executed
+        {
+            std::string id;
+            std::string reply;
+        };
+
+        esp_mqtt_client_handle_t client = nullptr;
+        std::atomic<bool> connected{false};
+        Connection connection;
+        Cipher cipher;
+        std::string lastWill;      // le message « hors ligne », chiffré d'avance
+        std::string prefix;        // « kiwibi/v1/<appareil>/ »
+        std::string statusTopic;
+        std::string version;
+
+        std::vector<std::pair<std::string, OrderHandler>> handlers;   // fixée avant Start, donc lue sans verrou
+        std::deque<Executed> executed;                  // à la tâche MQTT seule
+
+        std::mutex lock;   // protège ce qui suit. Jamais gardé pendant un appel au client MQTT.
+        std::deque<Waiting> waiting;
+        Fields states;
+
+        // Chiffre, puis rend la main tout de suite : c'est la tâche MQTT qui envoie.
+        void Publish(const std::string& topic, const std::string& payload, bool retain = false)
+        {
+            if (!connected.load())
+            {
+                return;
+            }
+            const std::string closed = cipher.Close(topic, payload);
+            if (!closed.empty())
+            {
+                esp_mqtt_client_enqueue(client, topic.c_str(), closed.data(), static_cast<int>(closed.size()), 1, retain, true);
+            }
+        }
+
+        void PublishStatus()
+        {
+            std::vector<std::string> names;
+            for (const auto& [name, handler] : handlers)
+            {
+                names.push_back(name);
+            }
+            Fields copy;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                copy = states;
+            }
+            Publish(statusTopic, WriteStatus(version, names, copy), true);
+        }
+
+        void Keep(const std::string& id, const char* topic, std::string payload)
+        {
+            if (payload.empty())
+            {
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                if (waiting.size() == kMaxWaiting)
+                {
+                    waiting.pop_front();   // le plus ancien est perdu
+                }
+                waiting.push_back({id, topic, std::move(payload), 0});
+            }
+            SendWaiting(false);
+        }
+
+        // Envoie ce qui n'est pas encore parti ou attend un accusé depuis trop longtemps.
+        // Un envoi reçu deux fois ne compte qu'une fois : il garde son identifiant.
+        void SendWaiting(bool all)
+        {
+            if (!connected.load())
+            {
+                return;
+            }
+            std::vector<Waiting> due;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                const int64_t now = NowMs();
+                for (Waiting& message : waiting)
+                {
+                    if (all || message.sentAt == 0 || now - message.sentAt > kResendMs)
+                    {
+                        message.sentAt = now;
+                        due.push_back(message);
+                    }
+                }
+            }
+            for (const Waiting& message : due)
+            {
+                Publish(prefix + message.topic, message.payload);
+            }
+        }
+
+        void OnAck(const std::string& id, const std::string& payload)
+        {
+            const std::optional<Ack> ack = ReadAck(payload);
+            if (!ack)
+            {
+                return;
+            }
+            if (!ack->stored)
+            {
+                ESP_LOGW(TAG, "Envoi refuse : %s", ack->reason.c_str());
+            }
+            std::lock_guard<std::mutex> guard(lock);
+            std::erase_if(waiting, [&](const Waiting& message) { return message.id == id; });
+        }
+
+        void OnOrderReceived(const std::string& id, const std::string& payload)
+        {
+            const std::string topic = prefix + "replies/" + id;
+
+            // Déjà exécuté : on répond de nouveau, sans recommencer.
+            for (const Executed& previous : executed)
+            {
+                if (previous.id == id)
+                {
+                    Publish(topic, previous.reply);
+                    return;
+                }
+            }
+
+            const std::optional<Order> order = ReadOrder(payload);
+            if (!order)
+            {
+                return;
+            }
+            // Une lampe ne doit pas s'allumer une heure après la demande.
+            const int64_t now = Clock();
+            if (now != 0 && order->expiresAt != 0 && order->expiresAt < now)
+            {
+                ESP_LOGW(TAG, "Ordre « %s » ignore : expire", order->type.c_str());
+                return;
+            }
+
+            const auto handler = std::find_if(handlers.begin(), handlers.end(), [&](const auto& known) { return known.first == order->type; });
+            const Result result = handler == handlers.end() ? Refused("ordre inconnu de cette carte") : handler->second(order->data);
+            ESP_LOGI(TAG, "Ordre « %s » : %s", order->type.c_str(), result.done ? "fait" : "refuse");
+
+            if (executed.size() == kMaxExecuted)
+            {
+                executed.pop_front();
+            }
+            executed.push_back({id, WriteReply(result.done, result.error)});
+            Publish(topic, executed.back().reply);
+        }
+
+        void OnMessage(const esp_mqtt_event_t& event)
+        {
+            // Plus long que la mémoire prévue, il arriverait en morceaux : aucun message
+            // attendu n'est aussi long.
+            if (event.data_len != event.total_data_len)
+            {
+                return;
+            }
+            const std::string topic(event.topic, static_cast<size_t>(event.topic_len));
+            const std::optional<std::string> payload = cipher.Open(topic, std::string(event.data, static_cast<size_t>(event.data_len)));
+            if (!payload)
+            {
+                ESP_LOGW(TAG, "Message ecarte : il n'est pas chiffre avec la cle de cette carte");
+                return;
+            }
+            const std::string acks = prefix + "acks/";
+            const std::string commands = prefix + "commands/";
+            if (topic.rfind(acks, 0) == 0)
+            {
+                OnAck(topic.substr(acks.size()), *payload);
+            }
+            else if (topic.rfind(commands, 0) == 0)
+            {
+                OnOrderReceived(topic.substr(commands.size()), *payload);
+            }
+        }
+
+        // Appelée par la tâche du client MQTT (≈ un gestionnaire d'événement en C#).
+        static void OnEvent(void* self, esp_event_base_t, int32_t id, void* data)
+        {
+            State& state = *static_cast<State*>(self);
+            const esp_mqtt_event_t& event = *static_cast<esp_mqtt_event_t*>(data);
+            switch (static_cast<esp_mqtt_event_id_t>(id))
+            {
+            case MQTT_EVENT_CONNECTED:
+                ESP_LOGI(TAG, "Relie a Kiwibi");
+                state.connected.store(true);
+                esp_mqtt_client_subscribe(state.client, (state.prefix + "acks/+").c_str(), 1);
+                esp_mqtt_client_subscribe(state.client, (state.prefix + "commands/+").c_str(), 1);
+                state.PublishStatus();
+                state.SendWaiting(true);
+                break;
+            case MQTT_EVENT_DISCONNECTED:
+                if (state.connected.exchange(false))
+                {
+                    ESP_LOGW(TAG, "Liaison avec Kiwibi coupee");
+                }
+                break;
+            case MQTT_EVENT_DATA:
+                state.OnMessage(event);
+                break;
+            case MQTT_EVENT_ERROR:
+                if (event.error_handle != nullptr && event.error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
+                {
+                    ESP_LOGE(TAG, "Kiwibi refuse la cle de cette carte");
+                }
+                break;
+            default:
+                break;
+            }
+        }
+    };
+
+    Client::Client() : state_(std::make_unique<State>()) {}
+    Client::~Client() { Stop(); }
+
+    void Client::OnOrder(const std::string& type, OrderHandler handler) { state_->handlers.emplace_back(type, std::move(handler)); }
+
+    bool Client::Start(const std::string& connectionCode, const std::string& version)
+    {
+        const std::optional<Connection> connection = ReadConnection(connectionCode);
+        if (!connection)
+        {
+            return false;
+        }
+        Stop();
+
+        State& state = *state_;
+        state.connection = *connection;   // gardée : le client MQTT lit le certificat à chaque connexion
+        state.version = version;
+        state.prefix = connection->root + "/v1/" + connection->device + "/";
+        state.statusTopic = state.prefix + "status";
+        if (!state.cipher.SetSecret(connection->secret))
+        {
+            return false;
+        }
+        state.lastWill = state.cipher.Close(state.statusTopic, kOffline);
+
+        esp_mqtt_client_config_t config = {};
+        config.broker.address.uri = state.connection.address.c_str();
+        if (state.connection.certificate.empty())
+        {
+            config.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+        }
+        else
+        {
+            config.broker.verification.certificate = state.connection.certificate.c_str();
+            // Cette autorité n'a signé qu'un seul certificat, celui de ce serveur : le
+            // reconnaître suffit, et l'adresse de la machine peut changer.
+            config.broker.verification.skip_cert_common_name_check = true;
+        }
+        config.credentials.username = state.connection.device.c_str();
+        config.credentials.client_id = state.connection.device.c_str();
+        config.credentials.authentication.password = state.connection.password.c_str();
+        // Publié par le serveur lui-même si la carte disparaît sans prévenir.
+        config.session.last_will.topic = state.statusTopic.c_str();
+        config.session.last_will.msg = state.lastWill.data();
+        config.session.last_will.msg_len = static_cast<int>(state.lastWill.size());
+        config.session.last_will.qos = 1;
+        config.session.last_will.retain = true;
+        config.session.keepalive = 30;
+        config.buffer.size = kBufferBytes;
+        config.task.stack_size = 8 * 1024;   // le chiffrement et les ordres s'y exécutent
+
+        state.client = esp_mqtt_client_init(&config);
+        return state.client != nullptr &&
+               esp_mqtt_client_register_event(state.client, MQTT_EVENT_ANY, State::OnEvent, &state) == ESP_OK &&
+               esp_mqtt_client_start(state.client) == ESP_OK;
+    }
+
+    void Client::Stop()
+    {
+        State& state = *state_;
+        if (state.client == nullptr)
+        {
+            return;
+        }
+        if (state.connected.load())
+        {
+            esp_mqtt_client_publish(state.client, state.statusTopic.c_str(), state.lastWill.data(),
+                                    static_cast<int>(state.lastWill.size()), 1, true);
+        }
+        state.connected.store(false);   // plus aucun envoi ne commence
+        esp_mqtt_client_stop(state.client);
+        esp_mqtt_client_destroy(state.client);
+        state.client = nullptr;
+    }
+
+    bool Client::IsConnected() const { return state_->connected.load(); }
+
+    void Client::Measure(const Values& values)
+    {
+        const std::string id = NewId();
+        state_->Keep(id, "telemetry", WriteMeasures(id, Clock(), values));
+    }
+
+    void Client::Report(const std::string& type, const Fields& data)
+    {
+        const std::string id = NewId();
+        state_->Keep(id, "events", WriteReport(id, Clock(), type, data));
+    }
+
+    void Client::SetState(const Fields& values)
+    {
+        {
+            std::lock_guard<std::mutex> guard(state_->lock);
+            const Fields before = state_->states;
+            for (const auto& [name, value] : values)
+            {
+                state_->states[name] = value;
+            }
+            if (state_->states == before)
+            {
+                return;
+            }
+        }
+        state_->PublishStatus();
+    }
+
+} // namespace kiwibi

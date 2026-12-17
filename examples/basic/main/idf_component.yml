@@ -1,0 +1,8 @@
+dependencies:
+  # Dans votre projet, indiquez plutôt l'adresse du dépôt : voir README.md.
+  # In your own project, use the repository address instead: see README.en.md.
+  kiwibi:
+    path: ../../../kiwibi
+  # Le Wi-Fi des exemples d'ESP-IDF / The Wi-Fi helper of the ESP-IDF examples.
+  protocol_examples_common:
+    path: ${IDF_PATH}/examples/common_components/protocol_examples_common

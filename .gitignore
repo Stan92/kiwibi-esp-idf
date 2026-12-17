@@ -1,0 +1,6 @@
+build/
+managed_components/
+dependencies.lock
+# Contient le code de connexion et le mot de passe Wi-Fi de l'exemple.
+sdkconfig
+sdkconfig.old

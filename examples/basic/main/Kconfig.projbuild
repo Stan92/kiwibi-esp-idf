@@ -1,0 +1,11 @@
+menu "Kiwibi"
+    config KIWIBI_CONNECTION_CODE
+        string "Connection code / Code de connexion"
+        default ""
+        help
+            Given by Kiwibi when a device is created. It contains the board's key: never share it.
+            Donné par Kiwibi à la création d'un appareil. Il contient la clé de la carte : ne le partagez pas.
+    config KIWIBI_LED_GPIO
+        int "LED pin / Broche de la LED"
+        default 2
+endmenu
