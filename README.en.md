@@ -13,8 +13,9 @@ Your program keeps its sensors and actuators. The component handles the rest: co
 | sends **photos** | stores them encrypted, shows them, then deletes them after a configurable delay |
 | executes **commands**: switch on, show a message, restart… | displays the right button or form |
 | publishes its **settings**: volume, brightness, alarm… | shows them and lets you change them |
+| **describes itself**: its model, measurements, commands | builds its page with no prior knowledge |
 
-> **Project status**: version 0.2, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
+> **Project status**: version 0.3, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
 
 ## Requirements
 
@@ -33,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.2.0
+    version: v0.3.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -98,10 +99,13 @@ idf.py build flash monitor
 | `SendPhoto(id, time, name, data, image, size)` | sends an event with its JPEG photo, 256 KB at most |
 | `OnPhotoAnswered(function)` | tells whether a photo was stored or rejected |
 | `SetState(values)` | publishes the state of actuators and settings. Sends nothing if nothing changed |
+| `Describe(model, name, maker)` | publishes the board's [contract](#describing-your-board-the-contract) |
+| `OnOrder(name, description, function)` | declares a command and describes it to Kiwibi |
+| `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
 
 ### Names
 
-Names come from the Kiwibi catalogue, where each quantity has its unit, so the unit is never sent.
+The names below come from the Kiwibi catalogue, its shared vocabulary, where each quantity has its unit, so the unit is never sent. For everything else, the board [describes itself](#describing-your-board-the-contract).
 
 - **Measurements**: `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
 - **Events**: `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
@@ -126,6 +130,70 @@ Also call `SetState` when the setting is changed on the board itself: Kiwibi alw
 - A command's function runs in the MQTT client's task: it must return quickly, and protect whatever it shares with the rest of the program.
 - For `reboot`, record the request and restart a little later, so that the reply has time to leave.
 - Set the board's clock (SNTP): otherwise Kiwibi uses the time of reception, and the board cannot discard an outdated command.
+
+## Describing your board: the contract
+
+Without a contract, Kiwibi only knows names from a board: their description must already be in its catalogue. With a contract, **the board describes itself**, and Kiwibi builds its page from that description: the model, measurements with their unit, and for each command the right button, slider, list or form. Nothing has to be added to Kiwibi.
+
+```cpp
+// The model. This call is what makes the contract published.
+kiwibi.Describe("desk_lamp", "Desk lamp", "Workshop");
+
+// A measurement and an event of this board's own.
+kiwibi.DescribeMeasure({"glow", "Glow", "lm", 0});            // code, name, unit, decimals
+kiwibi.DescribeEvent({"knocked", "Lamp knocked over", true});  // true: shown as a problem
+
+// A command and its description: name, parameters, group.
+kiwibi.OnOrder("glow_level", {"Level", {kiwibi::Number("value", 1, 100, "%")}, "Light"},
+               [](const kiwibi::Fields& data) {
+                   lamp.Set(atoi(data.at("value").c_str()));
+                   kiwibi.SetState({{"glow_level", data.at("value")}});   // a setting: the board reports its value
+                   return kiwibi::Done();
+               });
+kiwibi.OnOrder("mood", {"Mood", {kiwibi::Choose("value", {{"warm", "Warm"}, {"cold", "Cold"}})}, "Light"}, …);
+kiwibi.OnOrder("blink", {"Blink", {}, "Light", "The lamp will blink."}, …);   // no parameter: a button
+
+kiwibi.Start(code, "1.0");
+```
+
+Everything is declared before `Start`. The contract is published on every connection; Kiwibi only reads it again when it has changed.
+
+### Command parameters
+
+| Function | What Kiwibi shows | What the board receives |
+|---|---|---|
+| `Switch(code)` | a toggle | `on` or `off` |
+| `Number(code, min, max, unit)` | a bounded field | a number, as text: `40` |
+| `Choose(code, choices)` | buttons or a list, 20 choices at most | the code of the choice |
+| `ChooseFrom(code, setting)` | a list whose choices the board publishes itself, one per line, in that setting (`SetState`) | the choice |
+| `Text(code, length)` | a text field | the text |
+| `Time(code)` | a time picker | `07:30` |
+| `Days(code)` | the days of the week | `135`: Monday, Wednesday, Friday |
+| `Of(kind, code)` | a kind newer than this component. A Kiwibi that does not know it shows a text field | depends on the kind |
+
+Each parameter accepts `.Named("Time")`, for a name other than the command's, and `.Optional()`.
+
+A command also has, in this order: a **group** (commands of the same group are shown in the same card), a **warning** to confirm before sending, a **lifetime** in seconds (30 by default: a lamp must not turn on an hour later), and the right to be **sent again** when the board comes back if it got no reply (do not grant it to a reboot).
+
+### Rules
+
+- **Codes**: lowercase without accents, digits and `_`, a letter first, 40 characters at most. They are only valid for your board: two developers can pick the same one without clashing.
+- **The shared vocabulary stays shared.** `temperature`, `humidity`, `motion`… keep the same meaning and unit everywhere: no need to describe them, and a different description is ignored. A command declared without a description (`OnOrder(name, function)`) also refers to that vocabulary.
+- **Limits**: 16 KB for the contract, 64 measurements and events, 64 commands, 10 parameters per command, names of 60 characters on one line, units of 12 characters.
+- **An incorrect contract is rejected as a whole**, and Kiwibi keeps the previous one. So check codes and limits.
+- **A program without `Describe`** publishes no contract: Kiwibi then forgets the one of a previous program.
+- Names are shown as they are, in the language you choose.
+
+### In another language
+
+The contract is just one more message: any program that speaks MQTT and can encrypt with AES-256-GCM can connect to Kiwibi, following the [message format](#message-format).
+
+[`examples/python`](examples/python) holds a 250-line Python client (`kiwibi.py`) and a self-describing lamp (`lamp.py`), for a computer or a Raspberry Pi:
+
+```sh
+pip install paho-mqtt cryptography
+KIWIBI_CODE="mqtts://…" python lamp.py
+```
 
 ## During an outage
 
@@ -153,6 +221,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
 | `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<board>/events` | board → server | `{"id":"…","at":"…","type":"motion","data":{}}` |
 | `kiwibi/v1/<board>/photos` | board → server | the same JSON as an event, a line feed, then the JPEG image as is |
@@ -163,6 +232,20 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 **Connection code**: `mqtts://<board>:<key>@<address>:<port>/<root>#<certificate>`. The key has 64 characters: the first half is the MQTT password; the second half, never sent, is used to encrypt messages. The certificate, in base64, is omitted if the server has an ordinary public certificate.
 
 **Encryption**: one version byte (1), 12 random bytes, the encrypted message, then a 16-byte tag. The AES key is the SHA-256 hash of the second half of the key. The MQTT topic is authenticated too: a message copied to another topic is rejected.
+
+**Contract**: empty fields may be left out; a bare code in a list refers to the shared vocabulary.
+
+```json
+{ "contract": 1, "model": "desk_lamp", "name": "Desk lamp", "maker": "Workshop",
+  "measures": [{ "code": "glow", "name": "Glow", "unit": "lm", "decimals": 0 }],
+  "events":   [{ "code": "knocked", "name": "Lamp knocked over", "alert": true }],
+  "orders":   [{ "code": "glow_level", "name": "Level", "group": "Light", "warning": null, "lifetime": 30, "resend": true,
+                 "parameters": [{ "code": "value", "kind": "number", "name": "Level", "required": true,
+                                  "min": 1, "max": 100, "unit": "%", "choices": [], "from": null }] },
+               "reboot"] }
+```
+
+`kind`: `text`, `number`, `choice` (with `choices`: `[{"code":"warm","name":"Warm"}]`), `switch`, `time`, `days`. An unknown kind is handled as text.
 
 A command larger than about 4 KB is not read.
 

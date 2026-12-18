@@ -1,5 +1,7 @@
 #include "kiwibi/Protocol.h"
 
+#include "kiwibi/Contract.h"
+
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -45,6 +47,17 @@ namespace kiwibi {
                 cJSON_AddStringToObject(object, key.c_str(), value.c_str());
             }
         }
+
+        // Ce qui est vide n'est pas écrit : le contrat reste court.
+        void AddText(cJSON* json, const char* name, const std::string& value)
+        {
+            if (!value.empty())
+            {
+                cJSON_AddStringToObject(json, name, value.c_str());
+            }
+        }
+
+        constexpr int kContractFormat = 1;
 
         Json NewMessage(const std::string& id, int64_t at)
         {
@@ -229,7 +242,8 @@ namespace kiwibi {
         return Write(json);
     }
 
-    std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state)
+    std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
+                            bool described)
     {
         const Json json(cJSON_CreateObject());
         cJSON_AddBoolToObject(json.get(), "online", true);
@@ -240,6 +254,147 @@ namespace kiwibi {
             cJSON_AddItemToArray(names, cJSON_CreateString(name.c_str()));
         }
         AddFields(json.get(), "state", state);
+        if (described)
+        {
+            cJSON_AddNumberToObject(json.get(), "contract", kContractFormat);
+        }
+        return Write(json);
+    }
+
+    Parameter Of(std::string kind, std::string code)
+    {
+        Parameter parameter;
+        parameter.code = std::move(code);
+        parameter.kind = std::move(kind);
+        return parameter;
+    }
+
+    Parameter Text(std::string code, int maxLength)
+    {
+        Parameter parameter = Of("text", std::move(code));
+        if (maxLength > 0)
+        {
+            parameter.max = maxLength;
+        }
+        return parameter;
+    }
+
+    Parameter Number(std::string code, double min, double max, std::string unit)
+    {
+        Parameter parameter = Of("number", std::move(code));
+        parameter.min = min;
+        parameter.max = max;
+        parameter.unit = std::move(unit);
+        return parameter;
+    }
+
+    Parameter Switch(std::string code) { return Of("switch", std::move(code)); }
+    Parameter Time(std::string code) { return Of("time", std::move(code)); }
+    Parameter Days(std::string code) { return Of("days", std::move(code)); }
+
+    Parameter Choose(std::string code, std::vector<Choice> choices)
+    {
+        Parameter parameter = Of("choice", std::move(code));
+        parameter.choices = std::move(choices);
+        return parameter;
+    }
+
+    Parameter ChooseFrom(std::string code, std::string setting)
+    {
+        Parameter parameter = Of("text", std::move(code));
+        parameter.from = std::move(setting);
+        return parameter;
+    }
+
+    std::string WriteContract(const Contract& contract)
+    {
+        const Json json(cJSON_CreateObject());
+        cJSON_AddNumberToObject(json.get(), "contract", kContractFormat);
+        cJSON_AddStringToObject(json.get(), "model", contract.model.c_str());
+        cJSON_AddStringToObject(json.get(), "name", contract.name.c_str());
+        AddText(json.get(), "maker", contract.maker);
+
+        cJSON* measures = cJSON_AddArrayToObject(json.get(), "measures");
+        for (const MeasureInfo& measure : contract.measures)
+        {
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddItemToArray(measures, item);
+            cJSON_AddStringToObject(item, "code", measure.code.c_str());
+            cJSON_AddStringToObject(item, "name", measure.name.c_str());
+            AddText(item, "unit", measure.unit);
+            cJSON_AddNumberToObject(item, "decimals", measure.decimals);
+        }
+
+        cJSON* events = cJSON_AddArrayToObject(json.get(), "events");
+        for (const EventInfo& event : contract.events)
+        {
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddItemToArray(events, item);
+            cJSON_AddStringToObject(item, "code", event.code.c_str());
+            cJSON_AddStringToObject(item, "name", event.name.c_str());
+            if (event.alert)
+            {
+                cJSON_AddTrueToObject(item, "alert");
+            }
+        }
+
+        cJSON* orders = cJSON_AddArrayToObject(json.get(), "orders");
+        for (const auto& [code, info] : contract.orders)
+        {
+            if (!info)
+            {
+                cJSON_AddItemToArray(orders, cJSON_CreateString(code.c_str()));
+                continue;
+            }
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddItemToArray(orders, item);
+            cJSON_AddStringToObject(item, "code", code.c_str());
+            cJSON_AddStringToObject(item, "name", info->name.c_str());
+            AddText(item, "group", info->group);
+            AddText(item, "warning", info->warning);
+            if (info->lifetimeSeconds > 0)
+            {
+                cJSON_AddNumberToObject(item, "lifetime", info->lifetimeSeconds);
+            }
+            if (info->resend)
+            {
+                cJSON_AddTrueToObject(item, "resend");
+            }
+            cJSON* parameters = cJSON_AddArrayToObject(item, "parameters");
+            for (const Parameter& parameter : info->parameters)
+            {
+                cJSON* field = cJSON_CreateObject();
+                cJSON_AddItemToArray(parameters, field);
+                cJSON_AddStringToObject(field, "code", parameter.code.c_str());
+                cJSON_AddStringToObject(field, "kind", parameter.kind.c_str());
+                AddText(field, "name", parameter.name);
+                if (!parameter.required)
+                {
+                    cJSON_AddFalseToObject(field, "required");
+                }
+                if (parameter.min)
+                {
+                    cJSON_AddNumberToObject(field, "min", *parameter.min);
+                }
+                if (parameter.max)
+                {
+                    cJSON_AddNumberToObject(field, "max", *parameter.max);
+                }
+                AddText(field, "unit", parameter.unit);
+                AddText(field, "from", parameter.from);
+                if (!parameter.choices.empty())
+                {
+                    cJSON* choices = cJSON_AddArrayToObject(field, "choices");
+                    for (const Choice& choice : parameter.choices)
+                    {
+                        cJSON* option = cJSON_CreateObject();
+                        cJSON_AddItemToArray(choices, option);
+                        cJSON_AddStringToObject(option, "code", choice.code.c_str());
+                        cJSON_AddStringToObject(option, "name", choice.name.c_str());
+                    }
+                }
+            }
+        }
         return Write(json);
     }
 

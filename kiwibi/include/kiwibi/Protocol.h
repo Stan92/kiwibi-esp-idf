@@ -58,8 +58,10 @@ namespace kiwibi {
     std::string WritePhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
-    // capabilities : les ordres que la carte comprend.
-    std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state);
+    // capabilities : les ordres que la carte comprend. described : elle publie aussi son contrat ;
+    // sans cette marque, Kiwibi oublie celui d'un programme précédent.
+    std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
+                            bool described = false);
 
     // « 2026-12-17T08:30:00Z » ↔ secondes depuis 1970. 0 si la date est illisible.
     std::string WriteDate(int64_t seconds);

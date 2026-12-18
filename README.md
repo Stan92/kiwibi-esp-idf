@@ -13,8 +13,9 @@ Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du 
 | envoie des **photos** | les garde chiffrées, les montre, puis les efface après un délai réglable |
 | exécute des **ordres** : allumer, afficher un message, redémarrer… | montre le bouton ou le formulaire qui convient |
 | annonce ses **réglages** : volume, luminosité, réveil… | les affiche et permet de les changer |
+| **se décrit elle-même** : son modèle, ses mesures, ses ordres | construit sa page sans rien connaître d'avance |
 
-> **État du projet** : version 0.2, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
+> **État du projet** : version 0.3, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
 
 ## Ce qu'il faut
 
@@ -31,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.2.0
+    version: v0.3.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -96,10 +97,13 @@ idf.py build flash monitor
 | `SendPhoto(id, heure, nom, données, image, taille)` | envoie un événement et sa photo JPEG, de 256 Ko au plus |
 | `OnPhotoAnswered(fonction)` | dit si une photo a été rangée ou refusée |
 | `SetState(valeurs)` | annonce l'état des actionneurs et des réglages. N'envoie rien si rien n'a changé |
+| `Describe(modèle, nom, fabricant)` | publie le [contrat](#décrire-sa-carte--le-contrat) de la carte |
+| `OnOrder(nom, description, fonction)` | déclare un ordre et le décrit à Kiwibi |
+| `DescribeMeasure(…)`, `DescribeEvent(…)` | décrit une mesure ou un événement qui n'est pas au catalogue |
 
 ### Les noms
 
-Les noms sont ceux du catalogue de Kiwibi, où chaque grandeur a son unité : elle n'est donc jamais envoyée.
+Les noms ci-dessous sont ceux du catalogue de Kiwibi, son vocabulaire commun, où chaque grandeur a son unité : elle n'est donc jamais envoyée. Pour tout le reste, la carte [se décrit elle-même](#décrire-sa-carte--le-contrat).
 
 - **Mesures** : `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
 - **Événements** : `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
@@ -124,6 +128,70 @@ Appelez `SetState` aussi quand le réglage change sur la carte elle-même : Kiwi
 - La fonction d'un ordre s'exécute dans la tâche du client MQTT : elle doit rendre la main vite, et protéger ce qu'elle partage avec le reste du programme.
 - Pour `reboot`, notez la demande et redémarrez un peu plus tard, afin que la réponse ait le temps de partir.
 - Mettez la carte à l'heure (SNTP) : sinon, Kiwibi prend l'heure de réception, et la carte ne peut pas écarter un ordre trop ancien.
+
+## Décrire sa carte : le contrat
+
+Sans contrat, Kiwibi ne connaît d'une carte que des noms : il faut que leur description soit déjà dans son catalogue. Avec un contrat, **la carte se décrit elle-même**, et Kiwibi construit sa page à partir de cette description : le modèle, les mesures avec leur unité, et pour chaque ordre le bouton, le curseur, la liste ou le formulaire qui convient. Personne n'a rien à ajouter à Kiwibi.
+
+```cpp
+// Le modèle. C'est cet appel qui fait publier le contrat.
+kiwibi.Describe("desk_lamp", "Lampe de bureau", "Atelier");
+
+// Une mesure et un événement propres à cette carte.
+kiwibi.DescribeMeasure({"glow", "Éclat", "lm", 0});          // code, nom, unité, décimales
+kiwibi.DescribeEvent({"knocked", "Lampe renversée", true});  // true : montré comme un problème
+
+// Un ordre et sa description : son nom, ses paramètres, son groupe.
+kiwibi.OnOrder("glow_level", {"Intensité", {kiwibi::Number("value", 1, 100, "%")}, "Lumière"},
+               [](const kiwibi::Fields& data) {
+                   lampe.Regler(atoi(data.at("value").c_str()));
+                   kiwibi.SetState({{"glow_level", data.at("value")}});   // un réglage : la carte annonce sa valeur
+                   return kiwibi::Done();
+               });
+kiwibi.OnOrder("mood", {"Ambiance", {kiwibi::Choose("value", {{"warm", "Chaude"}, {"cold", "Froide"}})}, "Lumière"}, …);
+kiwibi.OnOrder("blink", {"Clignoter", {}, "Lumière", "La lampe va clignoter."}, …);   // sans paramètre : un bouton
+
+kiwibi.Start(code, "1.0");
+```
+
+Tout se déclare avant `Start`. Le contrat est publié à chaque connexion ; Kiwibi ne le relit que s'il a changé.
+
+### Les paramètres d'un ordre
+
+| Fonction | Ce que Kiwibi affiche | Ce que la carte reçoit |
+|---|---|---|
+| `Switch(code)` | une bascule | `on` ou `off` |
+| `Number(code, min, max, unité)` | un champ borné | un nombre, en texte : `40` |
+| `Choose(code, choix)` | des boutons ou une liste, 20 choix au plus | le code du choix |
+| `ChooseFrom(code, réglage)` | une liste dont la carte annonce elle-même les choix, un par ligne, dans ce réglage (`SetState`) | le choix |
+| `Text(code, longueur)` | un champ de saisie | le texte |
+| `Time(code)` | un sélecteur d'heure | `07:30` |
+| `Days(code)` | les jours de la semaine | `135` : lundi, mercredi, vendredi |
+| `Of(sorte, code)` | une sorte plus récente que ce composant. Un Kiwibi qui ne la connaît pas montre un champ de texte | selon la sorte |
+
+Chaque paramètre accepte `.Named("Heure")`, pour un nom différent de celui de l'ordre, et `.Optional()`.
+
+Un ordre a aussi, dans cet ordre : un **groupe** (les ordres d'un même groupe sont montrés dans une même carte), un **avertissement** à confirmer avant l'envoi, une **durée de validité** en secondes (30 par défaut : une lampe ne doit pas s'allumer une heure après), et le droit d'être **renvoyé** au retour de la carte s'il est resté sans réponse (à ne pas donner à un redémarrage).
+
+### Les règles
+
+- **Les codes** : minuscules sans accent, chiffres et `_`, une lettre d'abord, 40 caractères au plus. Ils ne valent que pour votre carte : deux développeurs peuvent choisir le même sans se gêner.
+- **Le vocabulaire commun reste commun.** `temperature`, `humidity`, `motion`… gardent partout le même sens et la même unité : inutile de les décrire, et une description différente est ignorée. Un ordre déclaré sans description (`OnOrder(nom, fonction)`) renvoie lui aussi à ce vocabulaire.
+- **Les limites** : 16 Ko pour le contrat, 64 mesures et événements, 64 ordres, 10 paramètres par ordre, noms de 60 caractères sur une ligne, unité de 12 caractères.
+- **Un contrat incorrect est refusé en entier**, et Kiwibi garde le précédent. Vérifiez donc les codes et les limites.
+- **Un programme sans `Describe`** ne publie pas de contrat : Kiwibi oublie alors celui d'un programme précédent.
+- Les noms sont affichés tels quels, dans la langue que vous choisissez.
+
+### Dans un autre langage
+
+Le contrat n'est qu'un message de plus : tout programme qui parle MQTT et sait chiffrer en AES-256-GCM peut se relier à Kiwibi, d'après le [format des messages](#format-des-messages).
+
+[`examples/python`](examples/python) contient un client Python de 250 lignes (`kiwibi.py`) et une lampe qui se décrit (`lamp.py`), pour un ordinateur ou un Raspberry Pi :
+
+```sh
+pip install paho-mqtt cryptography
+KIWIBI_CODE="mqtts://…" python lamp.py
+```
 
 ## Pendant une coupure
 
@@ -151,6 +219,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
 | `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<carte>/events` | carte → serveur | `{"id":"…","at":"…","type":"motion","data":{}}` |
 | `kiwibi/v1/<carte>/photos` | carte → serveur | le même JSON qu'un événement, un retour à la ligne, puis l'image JPEG telle quelle |
@@ -161,6 +230,20 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 **Code de connexion** : `mqtts://<carte>:<clé>@<adresse>:<port>/<racine>#<certificat>`. La clé a 64 caractères : la première moitié est le mot de passe MQTT ; la seconde, jamais envoyée, sert à chiffrer les messages. Le certificat, en base64, est absent si le serveur a un certificat public ordinaire.
 
 **Chiffrement** : un octet de version (1), 12 octets tirés au hasard, le message chiffré, puis 16 octets de contrôle. La clé AES est l'empreinte SHA-256 de la seconde moitié de la clé. L'adresse MQTT est contrôlée elle aussi : un message recopié vers une autre adresse est refusé.
+
+**Contrat** : ce qui est vide peut être omis ; un simple code dans une liste renvoie au vocabulaire commun.
+
+```json
+{ "contract": 1, "model": "desk_lamp", "name": "Lampe de bureau", "maker": "Atelier",
+  "measures": [{ "code": "glow", "name": "Éclat", "unit": "lm", "decimals": 0 }],
+  "events":   [{ "code": "knocked", "name": "Lampe renversée", "alert": true }],
+  "orders":   [{ "code": "glow_level", "name": "Intensité", "group": "Lumière", "warning": null, "lifetime": 30, "resend": true,
+                 "parameters": [{ "code": "value", "kind": "number", "name": "Intensité", "required": true,
+                                  "min": 1, "max": 100, "unit": "%", "choices": [], "from": null }] },
+               "reboot"] }
+```
+
+`kind` : `text`, `number`, `choice` (avec `choices` : `[{"code":"warm","name":"Chaude"}]`), `switch`, `time`, `days`. Une sorte inconnue est traitée comme un texte.
 
 Un ordre de plus de 4 Ko environ n'est pas lu.
 

@@ -29,6 +29,7 @@
 #include <memory>
 #include <string>
 
+#include "kiwibi/Contract.h"
 #include "kiwibi/Protocol.h"
 
 namespace kiwibi {
@@ -60,6 +61,17 @@ namespace kiwibi {
         // Un ordre que la carte sait exécuter. À déclarer avant Start : la liste est
         // annoncée à Kiwibi, qui ne propose que ces ordres-là, dans le même ordre.
         void OnOrder(const std::string& type, OrderHandler handler);
+
+        // --- Le contrat : la carte se décrit elle-même (voir Contract.h). Tout se déclare avant Start. ---
+
+        // Le modèle de la carte. C'est cet appel qui fait publier le contrat : sans lui, les
+        // descriptions ci-dessous restent dans la carte, et tout vient du catalogue de Kiwibi.
+        void Describe(const std::string& model, const std::string& name, const std::string& maker = "");
+        // Un ordre avec sa description : Kiwibi n'a pas besoin de le connaître d'avance.
+        void OnOrder(const std::string& type, OrderInfo info, OrderHandler handler);
+        // Une mesure ou un événement qui n'est pas dans le vocabulaire commun de Kiwibi.
+        void DescribeMeasure(MeasureInfo measure);
+        void DescribeEvent(EventInfo event);
 
         // Se connecte, puis se reconnecte seule après chaque coupure. À appeler une fois le
         // Wi-Fi connecté. false : code incorrect. Remplace la liaison en cours.
