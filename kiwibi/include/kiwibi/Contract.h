@@ -1,0 +1,109 @@
+// ============================================================================
+// Contract.h — Ce que la carte annonce d'elle-même à Kiwibi
+// ============================================================================
+// Sans contrat, Kiwibi ne connaît d'une carte que des codes (« volume ») : leur nom,
+// leurs limites et leur unité doivent déjà être dans son catalogue.
+//
+// Avec un contrat, la carte les décrit elle-même. Kiwibi construit alors sa page à
+// partir de cette description, sans que personne n'ait à le modifier :
+//
+//     kiwibi.Describe("desk_lamp", "Lampe de bureau", "Atelier");
+//     kiwibi.DescribeMeasure({"glow", "Éclat", "lm", 0});
+//     kiwibi.OnOrder("glow_level", {"Intensité", {kiwibi::Number("value", 1, 100, "%")}, "Lumière"},
+//                    [](const kiwibi::Fields& data) { … });
+//
+// Ce qui appartient au vocabulaire commun de Kiwibi (« temperature », « reboot »…) n'a pas
+// à être décrit : son sens est le même pour toutes les cartes.
+//
+// Du calcul pur : ni réseau, ni matériel. Il s'essaie donc sur PC (host_test/).
+// ============================================================================
+#pragma once
+
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace kiwibi {
+
+    struct Choice
+    {
+        std::string code;   // la valeur reçue par la carte
+        std::string name;   // ce que Kiwibi affiche
+    };
+
+    // Une donnée à fournir avec un ordre. Se crée avec les fonctions ci-dessous.
+    struct Parameter
+    {
+        std::string code;
+        std::string kind;   // « text », « number », « choice », « switch », « time », « days »…
+        std::string name;   // vide : le nom de l'ordre
+        bool required = true;
+        std::optional<double> min;
+        std::optional<double> max;   // pour un texte : sa longueur
+        std::string unit;
+        std::vector<Choice> choices;
+        std::string from;   // le réglage où la carte annonce elle-même les choix, un par ligne
+
+        Parameter& Named(std::string value) { name = std::move(value); return *this; }
+        Parameter& Optional() { required = false; return *this; }
+    };
+
+    // maxLength 0 : la limite de Kiwibi.
+    Parameter Text(std::string code, int maxLength = 0);
+    Parameter Number(std::string code, double min, double max, std::string unit = "");
+    // « on » ou « off ».
+    Parameter Switch(std::string code);
+    // 20 choix au plus.
+    Parameter Choose(std::string code, std::vector<Choice> choices);
+    // Les choix sont ceux que la carte annonce dans un réglage (SetState), un par ligne.
+    Parameter ChooseFrom(std::string code, std::string setting);
+    // « 07:30 ».
+    Parameter Time(std::string code);
+    // « 12345 » : du lundi (1) au vendredi (5).
+    Parameter Days(std::string code);
+    // Une sorte que ce composant ne connaît pas encore par son nom. Un Kiwibi qui ne la connaît
+    // pas non plus la montre comme un simple texte.
+    Parameter Of(std::string kind, std::string code);
+
+    struct OrderInfo
+    {
+        std::string name{};
+        std::vector<Parameter> parameters{};
+        std::string group{};         // « Radio » : les ordres d'un même groupe sont montrés ensemble
+        std::string warning{};       // à confirmer avant l'envoi : ce qui va se passer
+        int lifetimeSeconds = 0;   // 0 : celle de Kiwibi (30 s). Une lampe ne doit pas s'allumer une heure après.
+        bool resend = false;       // resté sans réponse, peut-il être renvoyé au retour de la carte ?
+    };
+
+    struct MeasureInfo
+    {
+        std::string code{};
+        std::string name{};
+        std::string unit{};
+        int decimals = 1;
+    };
+
+    struct EventInfo
+    {
+        std::string code{};
+        std::string name{};
+        bool alert = false;   // à montrer comme un problème
+    };
+
+    struct Contract
+    {
+        std::string model;   // minuscules, chiffres et « _ » : « desk_lamp »
+        std::string name;
+        std::string maker;
+        std::vector<MeasureInfo> measures;
+        std::vector<EventInfo> events;
+        // Dans l'ordre d'annonce. Sans description : un ordre du vocabulaire commun.
+        std::vector<std::pair<std::string, std::optional<OrderInfo>>> orders;
+    };
+
+    // Limites de Kiwibi : 16 Ko, 64 mesures et événements, 64 ordres, 10 paramètres par ordre,
+    // noms de 60 caractères. Un contrat qui les dépasse est refusé en entier.
+    std::string WriteContract(const Contract& contract);
+
+} // namespace kiwibi

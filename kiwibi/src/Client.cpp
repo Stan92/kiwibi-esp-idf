@@ -72,7 +72,15 @@ namespace kiwibi {
         std::string statusTopic;
         std::string version;
 
-        std::vector<std::pair<std::string, OrderHandler>> handlers;   // fixée avant Start, donc lue sans verrou
+        struct Known
+        {
+            std::string first;   // le code de l'ordre
+            OrderHandler second;
+            std::optional<OrderInfo> info;
+        };
+        std::vector<Known> handlers;   // fixée avant Start, donc lue sans verrou
+        Contract contract;       // de même ; ses ordres sont ceux de « handlers »
+        bool described = false;   // Describe a été appelée : le contrat est publié
         PhotoHandler onPhoto;                           // de même
         std::deque<Executed> executed;                  // à la tâche MQTT seule
 
@@ -96,16 +104,31 @@ namespace kiwibi {
         void PublishStatus()
         {
             std::vector<std::string> names;
-            for (const auto& [name, handler] : handlers)
+            for (const Known& known : handlers)
             {
-                names.push_back(name);
+                names.push_back(known.first);
             }
             Fields copy;
             {
                 std::lock_guard<std::mutex> guard(lock);
                 copy = states;
             }
-            Publish(statusTopic, WriteStatus(version, names, copy), true);
+            Publish(statusTopic, WriteStatus(version, names, copy, described), true);
+        }
+
+        // Avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce. Conservé par le serveur.
+        void PublishContract()
+        {
+            if (!described)
+            {
+                return;
+            }
+            Contract whole = contract;
+            for (const Known& known : handlers)
+            {
+                whole.orders.emplace_back(known.first, known.info);
+            }
+            Publish(prefix + "contract", WriteContract(whole), true);
         }
 
         void Keep(const std::string& id, const char* topic, std::string payload)
@@ -252,6 +275,7 @@ namespace kiwibi {
                 state.connected.store(true);
                 esp_mqtt_client_subscribe(state.client, (state.prefix + "acks/+").c_str(), 1);
                 esp_mqtt_client_subscribe(state.client, (state.prefix + "commands/+").c_str(), 1);
+                state.PublishContract();
                 state.PublishStatus();
                 state.SendWaiting(true);
                 break;
@@ -279,7 +303,23 @@ namespace kiwibi {
     Client::Client() : state_(std::make_unique<State>()) {}
     Client::~Client() { Stop(); }
 
-    void Client::OnOrder(const std::string& type, OrderHandler handler) { state_->handlers.emplace_back(type, std::move(handler)); }
+    void Client::OnOrder(const std::string& type, OrderHandler handler) { state_->handlers.push_back({type, std::move(handler), std::nullopt}); }
+
+    void Client::OnOrder(const std::string& type, OrderInfo info, OrderHandler handler)
+    {
+        state_->handlers.push_back({type, std::move(handler), std::move(info)});
+    }
+
+    void Client::Describe(const std::string& model, const std::string& name, const std::string& maker)
+    {
+        state_->contract.model = model;
+        state_->contract.name = name;
+        state_->contract.maker = maker;
+        state_->described = true;
+    }
+
+    void Client::DescribeMeasure(MeasureInfo measure) { state_->contract.measures.push_back(std::move(measure)); }
+    void Client::DescribeEvent(EventInfo event) { state_->contract.events.push_back(std::move(event)); }
 
     bool Client::Start(const std::string& connectionCode, const std::string& version)
     {

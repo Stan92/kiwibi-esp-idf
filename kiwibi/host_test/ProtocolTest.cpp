@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "kiwibi/Contract.h"
 #include "kiwibi/Protocol.h"
 
 static int failures = 0;
@@ -69,6 +70,41 @@ int main()
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0", {"notify", "switch"}, {{"switch", "on"}}) ==
               R"({"online":true,"version":"1.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+
+    Check(WriteStatus("1.0", {"blink"}, {}, true) == R"({"online":true,"version":"1.0","capabilities":["blink"],"state":{},"contract":1})",
+          "etat d'une carte qui se decrit");
+
+    // Le contrat : ce qui est vide n'est pas ecrit, un ordre sans description n'est qu'un code.
+    Contract contract;
+    contract.model = "desk_lamp";
+    contract.name = "Lampe de bureau";
+    contract.maker = "Atelier";
+    contract.measures.push_back({"glow", "Eclat", "lm", 0});
+    contract.events.push_back({"knocked", "Lampe renversee", true});
+    contract.orders.emplace_back("glow_level", OrderInfo{"Intensite", {Number("value", 1, 100, "%")}, "Lumiere", "", 0, true});
+    contract.orders.emplace_back("mood", OrderInfo{"Ambiance", {Choose("value", {{"warm", "Chaude"}, {"cold", "Froide"}})}});
+    contract.orders.emplace_back("alarm", OrderInfo{"Reveil", {Time("time").Named("Heure"), Days("days").Optional(), Switch("enabled"),
+                                                             Text("label", 20), ChooseFrom("sound", "sounds"), Of("color", "tint")},
+                                                   "", "Le reveil sonnera.", 60});
+    contract.orders.emplace_back("reboot", std::nullopt);
+    Check(WriteContract(contract) ==
+              R"({"contract":1,"model":"desk_lamp","name":"Lampe de bureau","maker":"Atelier",)"
+              R"("measures":[{"code":"glow","name":"Eclat","unit":"lm","decimals":0}],)"
+              R"("events":[{"code":"knocked","name":"Lampe renversee","alert":true}],)"
+              R"("orders":[{"code":"glow_level","name":"Intensite","group":"Lumiere","resend":true,)"
+              R"("parameters":[{"code":"value","kind":"number","min":1,"max":100,"unit":"%"}]},)"
+              R"({"code":"mood","name":"Ambiance","parameters":[{"code":"value","kind":"choice",)"
+              R"("choices":[{"code":"warm","name":"Chaude"},{"code":"cold","name":"Froide"}]}]},)"
+              R"({"code":"alarm","name":"Reveil","warning":"Le reveil sonnera.","lifetime":60,"parameters":[)"
+              R"({"code":"time","kind":"time","name":"Heure"},{"code":"days","kind":"days","required":false},)"
+              R"({"code":"enabled","kind":"switch"},{"code":"label","kind":"text","max":20},)"
+              R"({"code":"sound","kind":"text","from":"sounds"},{"code":"tint","kind":"color"}]},)"
+              R"("reboot"]})",
+          "contrat ecrit");
+    Contract empty;
+    empty.model = "bare";
+    empty.name = "Nue";
+    Check(WriteContract(empty) == R"({"contract":1,"model":"bare","name":"Nue","measures":[],"events":[],"orders":[]})", "contrat sans rien de propre");
 
     printf(failures == 0 ? "Protocole : tout est bon\n" : "Protocole : %d echec(s)\n", failures);
     return failures == 0 ? 0 : 1;

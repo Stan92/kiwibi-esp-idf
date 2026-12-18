@@ -1,5 +1,5 @@
-// Une lampe et un réglage commandés depuis Kiwibi, et une mesure envoyée chaque minute.
-// A lamp and a setting controlled from Kiwibi, and a measurement sent every minute.
+// Une lampe et un réglage commandés depuis Kiwibi, et deux mesures envoyées chaque minute.
+// A lamp and a setting controlled from Kiwibi, and two measurements sent every minute.
 #include <cstdlib>
 #include <string>
 
@@ -20,31 +20,38 @@ static kiwibi::Client client;
 
 static void DeclareOrders()
 {
-    // Un ordre. Les noms et les valeurs sont ceux du catalogue de Kiwibi.
-    // A command. Names and values come from the Kiwibi catalogue.
-    client.OnOrder("switch", [](const kiwibi::Fields& data) {
-        const auto state = data.find("state");
-        if (state == data.end())
+    // La carte se décrit elle-même : Kiwibi n'a rien à connaître d'avance.
+    // The board describes itself: Kiwibi needs no prior knowledge of it.
+    client.Describe("example_lamp", "Example lamp", "kiwibi-esp-idf");
+
+    // Un ordre et sa description. / A command and its description.
+    client.OnOrder("lamp", {"Lamp", {kiwibi::Switch("value")}, "Light"}, [](const kiwibi::Fields& data) {
+        const auto value = data.find("value");
+        if (value == data.end())
         {
-            return kiwibi::Refused("missing state");   // la raison est montrée à l'utilisateur / shown to the user
+            return kiwibi::Refused("missing value");   // la raison est montrée à l'utilisateur / shown to the user
         }
-        gpio_set_level(kLed, state->second == "on");
-        client.SetState({{"switch", state->second}});
+        gpio_set_level(kLed, value->second == "on");
+        client.SetState({{"lamp", value->second}});
         return kiwibi::Done();
     });
 
-    // Un réglage : un ordre dont la carte annonce la valeur.
-    // A setting: a command whose current value is reported by the board.
-    client.OnOrder("volume", [](const kiwibi::Fields& data) {
+    // Un réglage : un ordre dont la carte annonce la valeur. Kiwibi montre un curseur de 0 à 100 %.
+    // A setting: a command whose current value is reported by the board. Kiwibi shows a 0 to 100 % slider.
+    client.OnOrder("lamp_level", {"Level", {kiwibi::Number("value", 0, 100, "%")}, "Light"}, [](const kiwibi::Fields& data) {
         const auto value = data.find("value");
         if (value == data.end())
         {
             return kiwibi::Refused("missing value");
         }
-        ESP_LOGI(TAG, "volume: %d", atoi(value->second.c_str()));
-        client.SetState({{"volume", value->second}});
+        ESP_LOGI(TAG, "level: %d", atoi(value->second.c_str()));
+        client.SetState({{"lamp_level", value->second}});
         return kiwibi::Done();
     });
+
+    // Une mesure propre à cette carte. « temperature », elle, appartient au vocabulaire commun de Kiwibi.
+    // A measurement of this board's own. "temperature" belongs to Kiwibi's shared vocabulary.
+    client.DescribeMeasure({"free_memory", "Free memory", "kB", 0});
 }
 
 extern "C" void app_main()
@@ -56,7 +63,7 @@ extern "C" void app_main()
     gpio_set_level(kLed, 0);
 
     DeclareOrders();   // avant Start / before Start
-    client.SetState({{"switch", "off"}, {"volume", "50"}});
+    client.SetState({{"lamp", "off"}, {"lamp_level", "50"}});
 
     ESP_ERROR_CHECK(example_connect());   // le Wi-Fi d'abord / Wi-Fi first
 
@@ -71,7 +78,7 @@ extern "C" void app_main()
         const double temperature = 20.0 + (esp_get_free_heap_size() % 50) / 10.0;
         if (linked)
         {
-            client.Measure({{"temperature", temperature}});
+            client.Measure({{"temperature", temperature}, {"free_memory", esp_get_free_heap_size() / 1024.0}});
         }
         vTaskDelay(pdMS_TO_TICKS(60 * 1000));
     }
