@@ -184,14 +184,28 @@ Un ordre a aussi, dans cet ordre : un **groupe** (les ordres d'un même groupe s
 
 ### Dans un autre langage
 
-Le contrat n'est qu'un message de plus : tout programme qui parle MQTT et sait chiffrer en AES-256-GCM peut se relier à Kiwibi, d'après le [format des messages](#format-des-messages).
+Le contrat n'est qu'un message de plus : tout programme qui parle MQTT et sait chiffrer en AES-256-GCM peut se relier à Kiwibi, d'après le [format des messages](#format-des-messages). Chaque dossier ci-dessous contient un petit client et la même lampe qui se décrit.
 
-[`examples/python`](examples/python) contient un client Python de 250 lignes (`kiwibi.py`) et une lampe qui se décrit (`lamp.py`), pour un ordinateur ou un Raspberry Pi :
+| Dossier | Pour | Dépendances | Essayé |
+|---|---|---|---|
+| [`examples/python`](examples/python) | un ordinateur, un Raspberry Pi | `paho-mqtt`, `cryptography` | contre un serveur Kiwibi, sur PC |
+| [`examples/dotnet`](examples/dotnet) | .NET 10 : ordinateur, Raspberry Pi, service | `MQTTnet` | contre un serveur Kiwibi, sur PC |
+| [`examples/micropython`](examples/micropython) | une carte sous MicroPython (essayé avec la version 1.29) | aucune : un seul fichier | contre un serveur Kiwibi, avec MicroPython pour PC ; pas sur une carte |
 
 ```sh
+# Python
 pip install paho-mqtt cryptography
 KIWIBI_CODE="mqtts://…" python lamp.py
+
+# .NET
+KIWIBI_CODE="mqtts://…" dotnet run
 ```
+
+Sous MicroPython, copiez `kiwibi.py` et `lamp.py` sur la carte, puis remplissez le Wi-Fi et le code de connexion en tête de `lamp.py`. Trois différences avec les autres clients :
+
+- **`device.check()` s'appelle souvent**, dans la boucle du programme : c'est lui qui lit les ordres, se reconnecte et renvoie ce qui attend.
+- **Le certificat du serveur doit être fourni** (`authority=`, au format DER) quand le code de connexion n'en contient pas : MicroPython ne connaît aucune autorité. Sans lui, le client refuse de se connecter plutôt que de faire confiance à n'importe qui.
+- **Le chiffrement est calculé en Python**, MicroPython n'offrant pas AES-GCM : comptez une fraction de seconde par message sur une carte, et environ 3 Ko de mémoire.
 
 ## Pendant une coupure
 

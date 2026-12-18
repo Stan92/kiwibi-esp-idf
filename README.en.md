@@ -186,14 +186,28 @@ A command also has, in this order: a **group** (commands of the same group are s
 
 ### In another language
 
-The contract is just one more message: any program that speaks MQTT and can encrypt with AES-256-GCM can connect to Kiwibi, following the [message format](#message-format).
+The contract is just one more message: any program that speaks MQTT and can encrypt with AES-256-GCM can connect to Kiwibi, following the [message format](#message-format). Each folder below holds a small client and the same self-describing lamp.
 
-[`examples/python`](examples/python) holds a 250-line Python client (`kiwibi.py`) and a self-describing lamp (`lamp.py`), for a computer or a Raspberry Pi:
+| Folder | For | Dependencies | Tried |
+|---|---|---|---|
+| [`examples/python`](examples/python) | a computer, a Raspberry Pi | `paho-mqtt`, `cryptography` | against a Kiwibi server, on a PC |
+| [`examples/dotnet`](examples/dotnet) | .NET 10: computer, Raspberry Pi, service | `MQTTnet` | against a Kiwibi server, on a PC |
+| [`examples/micropython`](examples/micropython) | a board running MicroPython (tried with version 1.29) | none: a single file | against a Kiwibi server, with the PC build of MicroPython; not on a board |
 
 ```sh
+# Python
 pip install paho-mqtt cryptography
 KIWIBI_CODE="mqtts://…" python lamp.py
+
+# .NET
+KIWIBI_CODE="mqtts://…" dotnet run
 ```
+
+With MicroPython, copy `kiwibi.py` and `lamp.py` to the board, then fill in the Wi-Fi and the connection code at the top of `lamp.py`. Three differences from the other clients:
+
+- **`device.check()` is called often**, in the program's loop: it reads commands, reconnects and resends what is waiting.
+- **The server's certificate must be provided** (`authority=`, in DER format) when the connection code holds none: MicroPython knows no certificate authority. Without it, the client refuses to connect rather than trust anyone.
+- **Encryption is computed in Python**, since MicroPython has no AES-GCM: expect a fraction of a second per message on a board, and about 3 KB of memory.
 
 ## During an outage
 
