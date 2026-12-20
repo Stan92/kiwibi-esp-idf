@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.3.0
+    version: v0.4.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -169,16 +169,36 @@ Tout se déclare avant `Start`. Le contrat est publié à chaque connexion ; Kiw
 | `Days(code)` | les jours de la semaine | `135` : lundi, mercredi, vendredi |
 | `Of(sorte, code)` | une sorte plus récente que ce composant. Un Kiwibi qui ne la connaît pas montre un champ de texte | selon la sorte |
 
-Chaque paramètre accepte `.Named("Heure")`, pour un nom différent de celui de l'ordre, et `.Optional()`.
+Chaque paramètre accepte `.Named("Heure")`, pour un nom différent de celui de l'ordre, `.Optional()`, et `.Confidential()` (voir plus bas).
 
-Un ordre a aussi, dans cet ordre : un **groupe** (les ordres d'un même groupe sont montrés dans une même carte), un **avertissement** à confirmer avant l'envoi, une **durée de validité** en secondes (30 par défaut : une lampe ne doit pas s'allumer une heure après), et le droit d'être **renvoyé** au retour de la carte s'il est resté sans réponse (à ne pas donner à un redémarrage).
+Un ordre a aussi, dans cet ordre : un **groupe** (les ordres d'un même groupe sont montrés dans une même carte), un **avertissement** à confirmer avant l'envoi, une **durée de validité** en secondes (30 par défaut : une lampe ne doit pas s'allumer une heure après), et le droit d'être **renvoyé** au retour de la carte s'il est resté sans réponse (à ne pas donner à un redémarrage). Sa description, `about`, se remplit à part : `info.about = "…";`.
+
+### Descriptions et données confidentielles (0.4.0)
+
+Kiwibi peut confier les données d'un compte à un service d'IA (son assistant, son bulletin, l'application d'IA que l'utilisateur relie à son compte). Deux champs facultatifs disent à Kiwibi comment traiter celles de votre carte :
+
+```cpp
+// « about » : ce qui est mesuré, en une phrase.
+kiwibi.DescribeMeasure({"gas", "Gaz", "kΩ", 0, "Résistance du capteur : plus elle est haute, plus l'air est propre."});
+// « confidential » : ne va à aucun service d'IA.
+kiwibi.DescribeMeasure({"presence_level", "Présence", "%", 0, "", true});
+kiwibi.DescribeEvent({"someone", "Quelqu'un", false, "", true});
+// Un paramètre d'ordre : sa valeur reste dans Kiwibi.
+kiwibi::OrderInfo note{"Message", {kiwibi::Text("text", 80).Confidential()}};
+note.about = "Affiche le texte sur l'écran de la carte.";
+kiwibi.OnOrder("note", note, …);
+```
+
+- **`about`** s'affiche sous la courbe ou sous la commande. **L'assistant de Kiwibi ne la lit qu'après l'accord d'un administrateur du compte**, qui l'a lue d'abord ; si votre programme change le texte, l'accord est à redonner. Une phrase sur une ligne, 120 caractères au plus, sans adresse web, adresse de courrier, balise, accolade ni caractère invisible. Une description qui ne respecte pas ces règles est écartée, sans refuser le reste du contrat ; le composant le signale dans le journal de la carte (`Contrat : description de « gas » ecartee…`).
+- **`confidential`** garde la donnée hors des services d'IA : ses valeurs, ses événements, et les alertes qui portent dessus. Un administrateur du compte peut l'ouvrir, appareil par appareil. Elle reste visible dans Kiwibi comme les autres.
+- Un Kiwibi plus ancien ignore ces deux champs.
 
 ### Les règles
 
 - **Les codes** : minuscules sans accent, chiffres et `_`, une lettre d'abord, 40 caractères au plus. Ils ne valent que pour votre carte : deux développeurs peuvent choisir le même sans se gêner.
 - **Le vocabulaire commun reste commun.** `temperature`, `humidity`, `motion`… gardent partout le même sens et la même unité : inutile de les décrire, et une description différente est ignorée. Un ordre déclaré sans description (`OnOrder(nom, fonction)`) renvoie lui aussi à ce vocabulaire.
 - **Les limites** : 16 Ko pour le contrat, 64 mesures et événements, 64 ordres, 10 paramètres par ordre, noms de 60 caractères sur une ligne, unité de 12 caractères.
-- **Un contrat incorrect est refusé en entier**, et Kiwibi garde le précédent. Vérifiez donc les codes et les limites.
+- **Un contrat incorrect est refusé en entier**, et Kiwibi garde le précédent. Vérifiez donc les codes et les limites. Au-delà de 16 Ko, le composant ne l'envoie pas et l'écrit dans le journal de la carte.
 - **Un programme sans `Describe`** ne publie pas de contrat : Kiwibi oublie alors celui d'un programme précédent.
 - Les noms sont affichés tels quels, dans la langue que vous choisissez.
 
@@ -200,6 +220,8 @@ KIWIBI_CODE="mqtts://…" python lamp.py
 # .NET
 KIWIBI_CODE="mqtts://…" dotnet run
 ```
+
+Dans ces clients, `about` et `confidential` sont des arguments nommés : `describe_measure("glow", "Éclat", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)` ; en .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` et `new OrderInfo(…) { About = "…" }`. Au-delà de 16 Ko, ils n'envoient pas le contrat et l'écrivent sur la sortie.
 
 Sous MicroPython, copiez `kiwibi.py` et `lamp.py` sur la carte, puis remplissez le Wi-Fi et le code de connexion en tête de `lamp.py`. Trois différences avec les autres clients :
 
@@ -249,13 +271,17 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 ```json
 { "contract": 1, "model": "desk_lamp", "name": "Lampe de bureau", "maker": "Atelier",
-  "measures": [{ "code": "glow", "name": "Éclat", "unit": "lm", "decimals": 0 }],
+  "measures": [{ "code": "glow", "name": "Éclat", "unit": "lm", "decimals": 0, "about": "Lumière émise par la lampe." },
+               { "code": "presence_level", "name": "Présence", "unit": "%", "decimals": 0, "confidential": true }],
   "events":   [{ "code": "knocked", "name": "Lampe renversée", "alert": true }],
   "orders":   [{ "code": "glow_level", "name": "Intensité", "group": "Lumière", "warning": null, "lifetime": 30, "resend": true,
                  "parameters": [{ "code": "value", "kind": "number", "name": "Intensité", "required": true,
-                                  "min": 1, "max": 100, "unit": "%", "choices": [], "from": null }] },
+                                  "min": 1, "max": 100, "unit": "%", "choices": [], "from": null, "confidential": false }],
+                 "about": "Règle la lumière de 1 à 100 %." },
                "reboot"] }
 ```
+
+`about` (mesure, événement, ordre) et `confidential` (mesure, événement, paramètre) sont décrits plus haut, dans « Descriptions et données confidentielles ».
 
 `kind` : `text`, `number`, `choice` (avec `choices` : `[{"code":"warm","name":"Chaude"}]`), `switch`, `time`, `days`. Une sorte inconnue est traitée comme un texte.
 

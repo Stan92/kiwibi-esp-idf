@@ -33,6 +33,7 @@ RETRY_SECONDS = 10     # entre deux essais de connexion
 KEEP_ALIVE = 60
 MAX_WAITING = 20       # envois gardés en mémoire pendant une coupure
 MAX_PACKET = 8192      # un message plus long n'est pas lu
+MAX_CONTRACT_BYTES = 16 * 1024
 
 
 class Refused(Exception):
@@ -218,18 +219,25 @@ class Device:
         The board's model. This call is what makes the contract published."""
         self._contract = {"contract": 1, "model": model, "name": name, "maker": maker}
 
-    def describe_measure(self, code, name, unit=None, decimals=1):
-        self._measures.append({"code": code, "name": name, "unit": unit, "decimals": decimals})
+    def describe_measure(self, code, name, unit=None, decimals=1, about=None, confidential=False):
+        """about : une phrase de 120 caractères au plus, sans adresse web ni balise.
+        about: one sentence, 120 characters at most, with no web address or tag.
+        confidential : les valeurs ne vont à aucun service d'IA, sauf si un administrateur l'accepte.
+        confidential: values go to no AI service, unless an administrator allows it."""
+        self._measures.append({"code": code, "name": name, "unit": unit, "decimals": decimals, "about": about,
+                               "confidential": confidential or None})
 
-    def describe_event(self, code, name, alert=False):
-        self._events.append({"code": code, "name": name, "alert": alert or None})
+    def describe_event(self, code, name, alert=False, about=None, confidential=False):
+        self._events.append({"code": code, "name": name, "alert": alert or None, "about": about,
+                             "confidential": confidential or None})
 
-    def on_order(self, code, handler, name=None, parameters=(), group=None, warning=None, lifetime=None, resend=False):
+    def on_order(self, code, handler, name=None, parameters=(), group=None, warning=None, lifetime=None, resend=False,
+                 about=None):
         """handler(data) reçoit un dictionnaire de textes. Sans « name », l'ordre doit exister dans
         le vocabulaire commun de Kiwibi. / handler(data) receives a dict of texts. Without "name",
         the command must exist in Kiwibi's shared vocabulary."""
         described = name and {"code": code, "name": name, "group": group, "warning": warning, "lifetime": lifetime,
-                              "resend": resend or None, "parameters": list(parameters)}
+                              "resend": resend or None, "about": about, "parameters": list(parameters)}
         if code not in self._handlers:
             self._order.append(code)
         self._handlers[code] = (handler, described)
@@ -349,6 +357,10 @@ class Device:
         contract["measures"] = [clean(measure) for measure in self._measures]
         contract["events"] = [clean(event) for event in self._events]
         contract["orders"] = [clean(self._handlers[code][1]) if self._handlers[code][1] else code for code in self._order]
+        size = len(json.dumps(contract).encode())
+        if size > MAX_CONTRACT_BYTES:   # il serait refusé en entier / it would be refused as a whole
+            print("kiwibi : contrat de %d octets, Kiwibi le refusera (16 Ko au plus)" % size)
+            return
         self._publish("contract", contract, retain=True)
 
     def _connect(self):

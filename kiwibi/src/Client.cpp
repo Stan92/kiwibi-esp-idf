@@ -128,7 +128,16 @@ namespace kiwibi {
             {
                 whole.orders.emplace_back(known.first, known.info);
             }
-            Publish(prefix + "contract", WriteContract(whole), true);
+            const std::string written = WriteContract(whole);
+            for (const std::string& warning : ContractWarnings(whole, written))
+            {
+                ESP_LOGW(TAG, "Contrat : %s", warning.c_str());
+            }
+            if (written.size() > kMaxContractBytes)
+            {
+                return;   // il serait refusé en entier : la carte reste décrite par le catalogue
+            }
+            Publish(prefix + "contract", written, true);
         }
 
         void Keep(const std::string& id, const char* topic, std::string payload)

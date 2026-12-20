@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 KEY_LENGTH = 64        # la clé de la carte : le mot de passe MQTT, puis le secret
 RESEND_SECONDS = 60    # sans accusé après ce délai, la mesure est renvoyée
 MAX_WAITING = 60       # envois gardés en mémoire pendant une coupure
+MAX_CONTRACT_BYTES = 16 * 1024
 
 
 class Refused(Exception):
@@ -107,17 +108,22 @@ class Device:
         """Le modèle de la carte. C'est cet appel qui fait publier le contrat."""
         self._contract = {"contract": 1, "model": model, "name": name, "maker": maker}
 
-    def describe_measure(self, code, name, unit=None, decimals=1):
-        self._measures.append({"code": code, "name": name, "unit": unit, "decimals": decimals})
+    def describe_measure(self, code, name, unit=None, decimals=1, about=None, confidential=False):
+        """about : une phrase de 120 caractères au plus, sans adresse web ni balise.
+        confidential : les valeurs ne vont à aucun service d'IA, sauf si un administrateur l'accepte."""
+        self._measures.append({"code": code, "name": name, "unit": unit, "decimals": decimals, "about": about,
+                               "confidential": confidential or None})
 
-    def describe_event(self, code, name, alert=False):
-        self._events.append({"code": code, "name": name, "alert": alert or None})
+    def describe_event(self, code, name, alert=False, about=None, confidential=False):
+        self._events.append({"code": code, "name": name, "alert": alert or None, "about": about,
+                             "confidential": confidential or None})
 
-    def on_order(self, code, handler, name=None, parameters=(), group=None, warning=None, lifetime=None, resend=False):
+    def on_order(self, code, handler, name=None, parameters=(), group=None, warning=None, lifetime=None, resend=False,
+                 about=None):
         """handler(data) reçoit un dictionnaire de textes. Elle s'exécute dans la tâche MQTT : elle doit rendre
         la main vite. Sans « name », l'ordre doit exister dans le vocabulaire commun de Kiwibi."""
         described = name and {"code": code, "name": name, "group": group, "warning": warning, "lifetime": lifetime,
-                              "resend": resend or None, "parameters": list(parameters)}
+                              "resend": resend or None, "about": about, "parameters": list(parameters)}
         self._handlers[code] = (handler, described)
 
     # --- La liaison ---
@@ -205,6 +211,10 @@ class Device:
         contract["measures"] = [clean(m) for m in self._measures]
         contract["events"] = [clean(e) for e in self._events]
         contract["orders"] = [clean(described) if described else code for code, (_, described) in self._handlers.items()]
+        size = len(json.dumps(contract).encode())
+        if size > MAX_CONTRACT_BYTES:   # il serait refusé en entier
+            print("kiwibi : contrat de %d octets, Kiwibi le refusera (16 Ko au plus)" % size)
+            return
         self._publish("contract", contract, retain=True)
 
     def _keep(self, kind, message):

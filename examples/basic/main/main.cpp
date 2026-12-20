@@ -51,7 +51,7 @@ static void DeclareOrders()
 
     // Une mesure propre à cette carte. « temperature », elle, appartient au vocabulaire commun de Kiwibi.
     // A measurement of this board's own. "temperature" belongs to Kiwibi's shared vocabulary.
-    client.DescribeMeasure({"free_memory", "Free memory", "kB", 0});
+    client.DescribeMeasure({"free_memory", "Free memory", "kB", 0, "Heap still free on the board."});
 }
 
 extern "C" void app_main()

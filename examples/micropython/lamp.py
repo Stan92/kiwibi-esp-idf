@@ -62,13 +62,15 @@ def blink(data):
 
 
 device.describe("desk_lamp", "Lampe de bureau", maker="Atelier")
-device.describe_measure("glow", "Éclat", unit="lm", decimals=0)
+device.describe_measure("glow", "Éclat", unit="lm", decimals=0,
+                        about="Lumière émise par la lampe, mesurée par son capteur.")
 device.describe_event("knocked", "Lampe renversée", alert=True)
 device.on_order("glow_level", setting("glow_level"), name="Intensité", group="Lumière", resend=True,
                 parameters=[kiwibi.number("value", 1, 100, "%")])
 device.on_order("mood", setting("mood"), name="Ambiance", group="Lumière",
                 parameters=[kiwibi.choose("value", (("warm", "Chaude"), ("cold", "Froide")))])
-device.on_order("blink", blink, name="Clignoter", group="Lumière", warning="La lampe va clignoter.")
+device.on_order("blink", blink, name="Clignoter", group="Lumière", warning="La lampe va clignoter.",
+                about="Trois éclats brefs, pour retrouver la lampe.")
 device.set_state(lamp)
 device.start()
 

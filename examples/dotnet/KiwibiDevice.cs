@@ -32,6 +32,8 @@ public sealed record Parameter(string Code, string Kind)
     public string? Unit { get; init; }
     public Choice[]? Choices { get; init; }
     public string? From { get; init; }
+    /// <summary>La valeur envoyée ne va à aucun service d'IA : <c>Parameter.Number(…) with { Confidential = true }</c>. / The value goes to no AI service.</summary>
+    public bool? Confidential { get; init; }
 
     public static Parameter Text(string code, int? maxLength = null) => new(code, "text") { Max = maxLength };
     public static Parameter Number(string code, double min, double max, string? unit = null) => new(code, "number") { Min = min, Max = max, Unit = unit };
@@ -61,12 +63,15 @@ public sealed record OrderInfo(string Name, params Parameter[] Parameters)
     public int? Lifetime { get; init; }
     /// <summary>Resté sans réponse, peut-il être renvoyé au retour de la carte ? / May it be sent again when the board comes back?</summary>
     public bool Resend { get; init; }
+    /// <summary>Ce que fait l'ordre, en une phrase (120 caractères, sans adresse ni balise). / What the command does, in one sentence.</summary>
+    public string? About { get; init; }
 }
 
 public sealed class KiwibiDevice : IAsyncDisposable
 {
     private const int KeyLength = 64;      // la clé : le mot de passe MQTT, puis le secret
     private const int MaxWaiting = 60;     // envois gardés en mémoire pendant une coupure
+    private const int MaxContractBytes = 16 * 1024;
     private static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -129,9 +134,13 @@ public sealed class KiwibiDevice : IAsyncDisposable
     /// <summary>Le modèle de la carte. C'est cet appel qui fait publier le contrat. / The board's model. This call is what makes the contract published.</summary>
     public void Describe(string model, string name, string? maker = null) => _contract = new { contract = 1, model, name, maker };
 
-    public void DescribeMeasure(string code, string name, string? unit = null, int decimals = 1) => _measures.Add(new { code, name, unit, decimals });
+    /// <param name="about">Une phrase de 120 caractères au plus, sans adresse web ni balise. / One sentence, 120 characters at most, with no web address or tag.</param>
+    /// <param name="confidential">Les valeurs ne vont à aucun service d'IA, sauf si un administrateur l'accepte. / Values go to no AI service, unless an administrator allows it.</param>
+    public void DescribeMeasure(string code, string name, string? unit = null, int decimals = 1, string? about = null, bool confidential = false) =>
+        _measures.Add(new { code, name, unit, decimals, about, confidential = confidential ? true : (bool?)null });
 
-    public void DescribeEvent(string code, string name, bool alert = false) => _events.Add(new { code, name, alert = alert ? true : (bool?)null });
+    public void DescribeEvent(string code, string name, bool alert = false, string? about = null, bool confidential = false) =>
+        _events.Add(new { code, name, alert = alert ? true : (bool?)null, about, confidential = confidential ? true : (bool?)null });
 
     /// <summary>La fonction reçoit des textes, et doit rendre la main vite. Sans description, l'ordre doit exister dans le vocabulaire commun
     /// de Kiwibi. / The handler receives texts and must return quickly. Without a description, the command must exist in Kiwibi's shared vocabulary.</summary>
@@ -260,8 +269,15 @@ public sealed class KiwibiDevice : IAsyncDisposable
         contract["orders"] = JsonSerializer.SerializeToNode(_handlers.Select(order => order.Value.Info is not { } info ? (object)order.Key : new
         {
             code = order.Key, name = info.Name, group = info.Group, warning = info.Warning, lifetime = info.Lifetime,
-            resend = info.Resend ? true : (bool?)null, parameters = info.Parameters,
+            resend = info.Resend ? true : (bool?)null, about = info.About, parameters = info.Parameters,
         }), Json);
+        var size = Encoding.UTF8.GetByteCount(contract.ToJsonString(Json));
+        if (size > MaxContractBytes)
+        {
+            // Il serait refusé en entier. / It would be refused as a whole.
+            Console.Error.WriteLine($"kiwibi : contrat de {size} octets, Kiwibi le refusera (16 Ko au plus)");
+            return Task.CompletedTask;
+        }
         return PublishAsync("contract", contract, retain: true);
     }
 

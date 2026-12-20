@@ -59,6 +59,50 @@ namespace kiwibi {
 
         constexpr int kContractFormat = 1;
 
+        void AddAbout(cJSON* json, const std::string& about, bool confidential)
+        {
+            AddText(json, "about", about);
+            if (confidential)
+            {
+                cJSON_AddTrueToObject(json, "confidential");
+            }
+        }
+
+        // Le caractère UTF-8 qui commence en « at », et sa longueur ; 0 s'il est mal écrit.
+        char32_t ReadUtf8(const std::string& text, size_t at, size_t& length)
+        {
+            const auto byte = [&](size_t i) { return static_cast<unsigned char>(text[i]); };
+            const unsigned char first = byte(at);
+            length = first < 0x80 ? 1 : (first >> 5) == 0x6 ? 2 : (first >> 4) == 0xE ? 3 : (first >> 3) == 0x1E ? 4 : 0;
+            if (length == 0 || at + length > text.size())
+            {
+                length = 1;
+                return 0;
+            }
+            char32_t value = length == 1 ? first : first & (0x7F >> length);
+            for (size_t i = 1; i < length; i++)
+            {
+                if ((byte(at + i) >> 6) != 0x2)
+                {
+                    return 0;
+                }
+                value = (value << 6) | (byte(at + i) & 0x3F);
+            }
+            return value;
+        }
+
+        // Retour à la ligne, caractère invisible, qui inverse le sens de lecture, réservé, ou hors du plan de base
+        // (les émojis) : la règle du serveur.
+        bool IsHidden(char32_t c)
+        {
+            return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0xAD || (c >= 0x600 && c <= 0x605) || c == 0x61C ||
+                   c == 0x6DD || c == 0x70F || c == 0x180E || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) ||
+                   (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFB) || (c >= 0xD800 && c <= 0xF8FF) ||
+                   c >= 0x10000;
+        }
+
+        bool IsLetter(char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; }
+
         Json NewMessage(const std::string& id, int64_t at)
         {
             Json json(cJSON_CreateObject());
@@ -323,6 +367,7 @@ namespace kiwibi {
             cJSON_AddStringToObject(item, "name", measure.name.c_str());
             AddText(item, "unit", measure.unit);
             cJSON_AddNumberToObject(item, "decimals", measure.decimals);
+            AddAbout(item, measure.about, measure.confidential);
         }
 
         cJSON* events = cJSON_AddArrayToObject(json.get(), "events");
@@ -336,6 +381,7 @@ namespace kiwibi {
             {
                 cJSON_AddTrueToObject(item, "alert");
             }
+            AddAbout(item, event.about, event.confidential);
         }
 
         cJSON* orders = cJSON_AddArrayToObject(json.get(), "orders");
@@ -360,6 +406,7 @@ namespace kiwibi {
             {
                 cJSON_AddTrueToObject(item, "resend");
             }
+            AddText(item, "about", info->about);
             cJSON* parameters = cJSON_AddArrayToObject(item, "parameters");
             for (const Parameter& parameter : info->parameters)
             {
@@ -382,6 +429,10 @@ namespace kiwibi {
                 }
                 AddText(field, "unit", parameter.unit);
                 AddText(field, "from", parameter.from);
+                if (parameter.confidential)
+                {
+                    cJSON_AddTrueToObject(field, "confidential");
+                }
                 if (!parameter.choices.empty())
                 {
                     cJSON* choices = cJSON_AddArrayToObject(field, "choices");
@@ -396,6 +447,75 @@ namespace kiwibi {
             }
         }
         return Write(json);
+    }
+
+    bool IsGoodAbout(const std::string& about)
+    {
+        // Les blancs du début et de la fin ne comptent pas.
+        const size_t first = about.find_first_not_of(" \t");
+        if (first == std::string::npos)
+        {
+            return false;
+        }
+        const std::string text = about.substr(first, about.find_last_not_of(" \t") - first + 1);
+        size_t characters = 0;
+        for (size_t at = 0, length = 0; at < text.size(); at += length)
+        {
+            const char32_t c = ReadUtf8(text, at, length);
+            if (c == 0 || IsHidden(c) || ++characters > kMaxAbout)
+            {
+                return false;
+            }
+        }
+        // Balises, accolades, adresses web et de courrier.
+        if (text.find_first_of("<>{}[]`\\@") != std::string::npos || text.find("://") != std::string::npos)
+        {
+            return false;
+        }
+        for (size_t dot = text.find('.'); dot != std::string::npos; dot = text.find('.', dot + 1))
+        {
+            const bool www = dot >= 3 && std::tolower(static_cast<unsigned char>(text[dot - 3])) == 'w' &&
+                             std::tolower(static_cast<unsigned char>(text[dot - 2])) == 'w' &&
+                             std::tolower(static_cast<unsigned char>(text[dot - 1])) == 'w';
+            const char before = dot > 0 ? text[dot - 1] : ' ';
+            const bool name = std::isalnum(static_cast<unsigned char>(before)) != 0 || before == '-';
+            if (www || (name && dot + 2 < text.size() && IsLetter(text[dot + 1]) && IsLetter(text[dot + 2])))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::vector<std::string> ContractWarnings(const Contract& contract, const std::string& written)
+    {
+        std::vector<std::string> warnings;
+        const auto check = [&](const std::string& code, const std::string& about) {
+            if (!about.empty() && !IsGoodAbout(about))
+            {
+                warnings.push_back("description de « " + code + " » ecartee : une ligne de 120 caracteres, sans adresse ni balise");
+            }
+        };
+        for (const MeasureInfo& measure : contract.measures)
+        {
+            check(measure.code, measure.about);
+        }
+        for (const EventInfo& event : contract.events)
+        {
+            check(event.code, event.about);
+        }
+        for (const auto& [code, info] : contract.orders)
+        {
+            if (info)
+            {
+                check(code, info->about);
+            }
+        }
+        if (written.size() > kMaxContractBytes)
+        {
+            warnings.push_back("contrat de " + std::to_string(written.size()) + " octets : Kiwibi le refusera (16 Ko au plus)");
+        }
+        return warnings;
     }
 
     std::string WriteDate(int64_t seconds)
