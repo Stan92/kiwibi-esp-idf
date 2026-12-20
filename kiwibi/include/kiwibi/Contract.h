@@ -8,9 +8,14 @@
 // partir de cette description, sans que personne n'ait à le modifier :
 //
 //     kiwibi.Describe("desk_lamp", "Lampe de bureau", "Atelier");
-//     kiwibi.DescribeMeasure({"glow", "Éclat", "lm", 0});
+//     kiwibi.DescribeMeasure({"glow", "Éclat", "lm", 0, "Lumière émise, mesurée par le capteur de la lampe."});
 //     kiwibi.OnOrder("glow_level", {"Intensité", {kiwibi::Number("value", 1, 100, "%")}, "Lumière"},
 //                    [](const kiwibi::Fields& data) { … });
+//
+// « about » est une phrase pour l'écran et pour l'assistant de Kiwibi : 120 caractères au plus, sur une
+// ligne, sans adresse web ni balise. L'assistant ne la lit qu'après l'accord d'un administrateur du compte.
+// « confidential » garde une donnée hors des services d'IA (assistant, bulletin, applications reliées),
+// sauf si un administrateur l'ouvre.
 //
 // Ce qui appartient au vocabulaire commun de Kiwibi (« temperature », « reboot »…) n'a pas
 // à être décrit : son sens est le même pour toutes les cartes.
@@ -44,9 +49,11 @@ namespace kiwibi {
         std::string unit;
         std::vector<Choice> choices;
         std::string from;   // le réglage où la carte annonce elle-même les choix, un par ligne
+        bool confidential = false;   // la valeur envoyée ne va à aucun service d'IA
 
         Parameter& Named(std::string value) { name = std::move(value); return *this; }
         Parameter& Optional() { required = false; return *this; }
+        Parameter& Confidential() { confidential = true; return *this; }
     };
 
     // maxLength 0 : la limite de Kiwibi.
@@ -74,6 +81,7 @@ namespace kiwibi {
         std::string warning{};       // à confirmer avant l'envoi : ce qui va se passer
         int lifetimeSeconds = 0;   // 0 : celle de Kiwibi (30 s). Une lampe ne doit pas s'allumer une heure après.
         bool resend = false;       // resté sans réponse, peut-il être renvoyé au retour de la carte ?
+        std::string about{};       // ce que fait l'ordre, en une phrase
     };
 
     struct MeasureInfo
@@ -82,6 +90,8 @@ namespace kiwibi {
         std::string name{};
         std::string unit{};
         int decimals = 1;
+        std::string about{};          // ce qui est mesuré, en une phrase
+        bool confidential = false;    // les valeurs ne vont à aucun service d'IA
     };
 
     struct EventInfo
@@ -89,6 +99,8 @@ namespace kiwibi {
         std::string code{};
         std::string name{};
         bool alert = false;   // à montrer comme un problème
+        std::string about{};
+        bool confidential = false;
     };
 
     struct Contract
@@ -104,6 +116,14 @@ namespace kiwibi {
 
     // Limites de Kiwibi : 16 Ko, 64 mesures et événements, 64 ordres, 10 paramètres par ordre,
     // noms de 60 caractères. Un contrat qui les dépasse est refusé en entier.
+    constexpr size_t kMaxContractBytes = 16 * 1024;
+    constexpr size_t kMaxAbout = 120;
     std::string WriteContract(const Contract& contract);
+
+    // Vrai si Kiwibi gardera cette description. Sinon, il l'écarte sans refuser le contrat.
+    bool IsGoodAbout(const std::string& text);
+
+    // Ce que Kiwibi écartera ou refusera : une ligne par problème, vide si tout va bien.
+    std::vector<std::string> ContractWarnings(const Contract& contract, const std::string& written);
 
 } // namespace kiwibi

@@ -26,11 +26,11 @@ Action<IReadOnlyDictionary<string, string>> Setting(string name) => data =>
 };
 
 device.Describe("desk_lamp", "Lampe de bureau", maker: "Atelier");
-device.DescribeMeasure("glow", "Éclat", unit: "lm", decimals: 0);
+device.DescribeMeasure("glow", "Éclat", unit: "lm", decimals: 0, about: "Lumière émise par la lampe, mesurée par son capteur.");
 device.DescribeEvent("knocked", "Lampe renversée", alert: true);
 device.OnOrder("glow_level", Setting("glow_level"), new("Intensité", Parameter.Number("value", 1, 100, "%")) { Group = "Lumière", Resend = true });
 device.OnOrder("mood", Setting("mood"), new("Ambiance", Parameter.Choose("value", new("warm", "Chaude"), new("cold", "Froide"))) { Group = "Lumière" });
-device.OnOrder("blink", _ => Console.WriteLine("la lampe clignote / the lamp blinks"), new("Clignoter") { Group = "Lumière", Warning = "La lampe va clignoter." });
+device.OnOrder("blink", _ => Console.WriteLine("la lampe clignote / the lamp blinks"), new("Clignoter") { Group = "Lumière", Warning = "La lampe va clignoter.", About = "Trois éclats brefs, pour retrouver la lampe." });
 await device.SetStateAsync(lamp);
 await device.StartAsync();
 

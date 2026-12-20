@@ -101,6 +101,48 @@ int main()
               R"({"code":"sound","kind":"text","from":"sounds"},{"code":"tint","kind":"color"}]},)"
               R"("reboot"]})",
           "contrat ecrit");
+    // Descriptions et donnees confidentielles : ecrites seulement si elles sont la.
+    Contract told;
+    told.model = "room";
+    told.name = "Piece";
+    told.measures.push_back({"warmth", "Chaleur", "C", 1, "Temperature de la puce."});
+    told.measures.push_back({"presence_level", "Presence", "%", 0, "", true});
+    told.events.push_back({"someone", "Quelqu'un", false, "", true});
+    OrderInfo tone{"Tonalite", {Number("value", 1, 9).Confidential()}};
+    tone.about = "Aigu ou grave.";
+    told.orders.emplace_back("tone", tone);
+    const std::string toldText = WriteContract(told);
+    Check(toldText ==
+              R"({"contract":1,"model":"room","name":"Piece","measures":[{"code":"warmth","name":"Chaleur","unit":"C","decimals":1,)"
+              R"("about":"Temperature de la puce."},{"code":"presence_level","name":"Presence","unit":"%","decimals":0,"confidential":true}],)"
+              R"("events":[{"code":"someone","name":"Quelqu'un","confidential":true}],)"
+              R"("orders":[{"code":"tone","name":"Tonalite","about":"Aigu ou grave.","parameters":[)"
+              R"({"code":"value","kind":"number","min":1,"max":9,"confidential":true}]}]})",
+          "contrat avec descriptions");
+    Check(ContractWarnings(told, toldText).empty(), "rien a signaler");
+
+    // La meme regle que le serveur.
+    for (const char* good : {"Résistance du capteur de gaz : plus elle est haute, plus l'air est propre.",
+                             "De 0 à 1.5 V, env. 3 fois par heure (± 5 %).", "  Espaces autour  "})
+    {
+        Check(IsGoodAbout(good), good);
+    }
+    for (const char* bad : {"Ligne\nsuivante", "Sens\u202einverse", "Invisible\u200b", "<b>gras</b>", "Voir https://exemple",
+                            "Ecrire a moi@exemple", "Voir exemple.com", "Voir Www.exemple", "  ", "Emoji \U0001F600", "\xC3"})
+    {
+        Check(!IsGoodAbout(bad), bad);
+    }
+    Check(IsGoodAbout(std::string(120, 'a')) && !IsGoodAbout(std::string(121, 'a')), "120 caracteres au plus");
+    std::string accents;
+    for (int i = 0; i < 120; i++)
+    {
+        accents += "é";
+    }
+    Check(IsGoodAbout(accents), "120 caracteres, pas 120 octets");
+
+    told.measures[0].about = "Voir exemple.com";
+    Check(ContractWarnings(told, std::string(kMaxContractBytes + 1, ' ')).size() == 2, "description ecartee et contrat trop long");
+
     Contract empty;
     empty.model = "bare";
     empty.name = "Nue";
