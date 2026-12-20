@@ -15,7 +15,7 @@ Your program keeps its sensors and actuators. The component handles the rest: co
 | publishes its **settings**: volume, brightness, alarm… | shows them and lets you change them |
 | **describes itself**: its model, measurements, commands | builds its page with no prior knowledge |
 
-> **Project status**: version 0.3, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
+> **Project status**: version 0.4, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
 
 ## Requirements
 
