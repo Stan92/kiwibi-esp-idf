@@ -15,7 +15,7 @@ Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du 
 | annonce ses **réglages** : volume, luminosité, réveil… | les affiche et permet de les changer |
 | **se décrit elle-même** : son modèle, ses mesures, ses ordres | construit sa page sans rien connaître d'avance |
 
-> **État du projet** : version 0.3, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
+> **État du projet** : version 0.4, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
 
 ## Ce qu'il faut
 
