@@ -134,10 +134,22 @@ namespace kiwibi {
             }
         }
 
-        // Garde la réponse d'un ordre, pour la redonner s'il arrive de nouveau.
-        void Remember(const std::string& id, const std::string& reply)
+        // Garde la réponse d'un ordre, pour la redonner s'il arrive de nouveau. Vide : elle viendra (Later).
+        // Une réponse déjà notée n'est jamais remplacée : Reply a pu passer avant que la fonction ait rendu
+        // Later(). Rend faux si l'ordre avait déjà sa réponse.
+        bool Remember(const std::string& id, const std::string& reply)
         {
             std::lock_guard<std::mutex> guard(lock);
+            const auto found = std::find_if(executed.begin(), executed.end(), [&](const Executed& e) { return e.id == id; });
+            if (found != executed.end())
+            {
+                if (!found->reply.empty())
+                {
+                    return false;
+                }
+                found->reply = reply;
+                return true;
+            }
             if (executed.size() == kMaxExecuted)
             {
                 // Le plus ancien qui a déjà sa réponse : un ordre en cours doit pouvoir être répondu.
@@ -145,6 +157,7 @@ namespace kiwibi {
                 executed.erase(finished != executed.end() ? finished : executed.begin());
             }
             executed.push_back({id, reply});
+            return true;
         }
 
 
@@ -485,18 +498,9 @@ namespace kiwibi {
     void Client::Reply(const std::string& order, const Result& result)
     {
         const std::string reply = WriteReply(result.done, result.error);
+        if (!state_->Remember(order, reply))
         {
-            std::lock_guard<std::mutex> guard(state_->lock);
-            const auto found = std::find_if(state_->executed.begin(), state_->executed.end(),
-                                            [&](const State::Executed& e) { return e.id == order; });
-            if (found != state_->executed.end())
-            {
-                if (!found->reply.empty())
-                {
-                    return;   // déjà répondu
-                }
-                found->reply = reply;
-            }
+            return;   // déjà répondu
         }
         ESP_LOGI(TAG, "Ordre %s : %s", order.c_str(), result.done ? "fait" : "refuse");
         state_->Publish(state_->prefix + "replies/" + order, reply);
