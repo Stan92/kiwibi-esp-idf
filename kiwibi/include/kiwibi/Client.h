@@ -16,7 +16,7 @@
 // ne demande pas de modifier ce composant.
 //
 // Start, Stop, Measure, Report et SendPhoto s'appellent depuis une seule et même tâche. SetState peut
-// aussi l'être depuis la fonction d'un ordre.
+// aussi l'être depuis la fonction d'un ordre ; SetElements et Reply, depuis n'importe quelle tâche.
 //
 // Chaque message est chiffré avec le secret de la carte, dans une liaison elle-même
 // chiffrée : il n'est lisible ni sur le réseau, ni par une passerelle.
@@ -28,6 +28,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "kiwibi/Contract.h"
 #include "kiwibi/Protocol.h"
@@ -39,13 +40,23 @@ namespace kiwibi {
     {
         bool done = true;
         std::string error;
+        bool later = false;
     };
     inline Result Done() { return {}; }
     inline Result Refused(std::string reason) { return {false, std::move(reason)}; }
+    // Pour un ordre d'élément seulement : l'ordre est en route (vers une ampoule, par la radio). La
+    // carte répondra elle-même, par Client::Reply, avant la fin de sa validité. Kiwibi le montre
+    // « Envoyé » jusque-là.
+    inline Result Later() { return {true, "", true}; }
 
     // Exécutée dans la tâche du client MQTT, pas dans la tâche principale : elle doit rendre
     // la main vite, et protéger ce qu'elle partage.
     using OrderHandler = std::function<Result(const Fields& data)>;
+
+    // Un ordre qui vise un objet derrière la carte. order : l'identifiant de l'ordre, à donner à
+    // Client::Reply si la fonction a rendu Later(). element : l'identifiant de l'objet visé. data :
+    // les paramètres, sans « element ». Exécutée dans la tâche du client MQTT, comme OrderHandler.
+    using ElementOrderHandler = std::function<Result(const std::string& order, const std::string& element, const Fields& data)>;
 
     // La réponse de Kiwibi à une photo. Exécutée elle aussi dans la tâche du client MQTT.
     using PhotoHandler = std::function<void(const std::string& id, bool stored)>;
@@ -72,6 +83,24 @@ namespace kiwibi {
         // Une mesure ou un événement qui n'est pas dans le vocabulaire commun de Kiwibi.
         void DescribeMeasure(MeasureInfo measure);
         void DescribeEvent(EventInfo event);
+
+        // --- Les éléments : des objets derrière la carte, une ampoule par exemple (voir Contract.h). ---
+
+        // Une sorte d'objet, et ses ordres, avec leur description. À déclarer avant Start, après
+        // Describe : les sortes font partie du contrat. Sur la radio, une ampoule peut mettre
+        // plus d'une minute à répondre : donnez à ses ordres une validité qui le permet (90 s).
+        void DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group = "");
+        void OnElementOrder(const std::string& kind, const std::string& code, OrderInfo info, ElementOrderHandler handler);
+
+        // La liste complète des objets, dans leur état du moment. Depuis n'importe quelle tâche, et
+        // même avant Start : elle part à la connexion, puis à chaque reconnexion. Rien n'est envoyé
+        // si elle n'a pas changé, et au plus une fois par seconde : la dernière liste l'emporte.
+        // false : liste refusée (voir WriteElements), rien n'est changé.
+        bool SetElements(const std::vector<Element>& elements);
+
+        // La réponse à un ordre pour lequel la fonction a rendu Later(). Depuis n'importe quelle
+        // tâche. Une seule réponse par ordre : les suivantes sont ignorées.
+        void Reply(const std::string& order, const Result& result);
 
         // Se connecte, puis se reconnecte seule après chaque coupure. À appeler une fois le
         // Wi-Fi connecté. false : code incorrect. Remplace la liaison en cours.

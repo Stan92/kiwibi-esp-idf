@@ -63,6 +63,32 @@ namespace kiwibi {
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
                             bool described = false);
 
+    // Un objet derrière la carte (une ampoule), tel qu'elle l'annonce à Kiwibi.
+    struct Element
+    {
+        std::string id;     // stable : minuscules, chiffres et « _ », 40 au plus. L'adresse IEEE d'une ampoule convient.
+        std::string kind;   // sa sorte, déclarée par DescribeElementKind : « light »
+        std::string name;   // vide : Kiwibi montre la sorte et la fin de l'identifiant
+        std::optional<bool> reachable;   // vide : pas encore su
+        Fields state;       // les réglages en vigueur, par code d'ordre : « on » → « on », « brightness » → « 80 »
+        std::optional<std::vector<std::string>> orders;   // les ordres qu'il comprend ; vide : tous ceux de sa sorte
+
+        bool operator==(const Element&) const = default;
+    };
+
+    constexpr size_t kMaxElements = 64;
+    constexpr size_t kMaxElementsBytes = 16 * 1024;
+    bool IsElementId(const std::string& id);
+    // La liste complète : un objet qui n'y est plus a été retiré. Vide si elle serait refusée
+    // (plus de 64 objets, identifiant invalide ou en double, plus de 16 Ko) ; problem dit pourquoi.
+    std::string WriteElements(const std::vector<Element>& elements, std::string* problem = nullptr);
+
+    // « light.brightness » : l'ordre « brightness » d'un objet de la sorte « light ». Vide si
+    // l'ordre vise la carte elle-même.
+    std::optional<std::pair<std::string, std::string>> SplitElementOrder(const std::string& type);
+    // Dans les données d'un ordre d'élément : l'identifiant de l'objet visé.
+    constexpr const char* kElementKey = "element";
+
     // « 2026-12-17T08:30:00Z » ↔ secondes depuis 1970. 0 si la date est illisible.
     std::string WriteDate(int64_t seconds);
     int64_t ReadDate(const std::string& text);

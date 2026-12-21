@@ -23,7 +23,8 @@ namespace kiwibi {
         const char* const TAG = "kiwibi";
 
         constexpr size_t kMaxWaiting = 60;         // envois gardés en mémoire, hors ligne : une heure à un par minute
-        constexpr size_t kMaxExecuted = 16;        // ordres dont on retient la réponse
+        constexpr size_t kMaxExecuted = 32;        // ordres dont on retient la réponse, ou qui l'attendent
+        constexpr int64_t kElementsEveryMs = 1000;  // la liste des éléments part au plus une fois par seconde
         constexpr int64_t kResendMs = 60 * 1000;   // sans accusé après ce délai, on renvoie
         constexpr int kBufferBytes = 4096;
         constexpr const char* kOffline = "{\"online\":false}";
@@ -60,7 +61,7 @@ namespace kiwibi {
         struct Executed
         {
             std::string id;
-            std::string reply;
+            std::string reply;   // vide : la carte répondra plus tard (Later)
         };
 
         esp_mqtt_client_handle_t client = nullptr;
@@ -79,14 +80,73 @@ namespace kiwibi {
             std::optional<OrderInfo> info;
         };
         std::vector<Known> handlers;   // fixée avant Start, donc lue sans verrou
+        struct KnownElementOrder
+        {
+            std::string type;   // « light.brightness »
+            ElementOrderHandler handler;
+        };
+        std::vector<KnownElementOrder> elementHandlers;   // de même
         Contract contract;       // de même ; ses ordres sont ceux de « handlers »
         bool described = false;   // Describe a été appelée : le contrat est publié
         PhotoHandler onPhoto;                           // de même
-        std::deque<Executed> executed;                  // à la tâche MQTT seule
+        esp_timer_handle_t elementsTimer = nullptr;     // l'envoi retardé de la liste des éléments
 
         std::mutex lock;   // protège ce qui suit. Jamais gardé pendant un appel au client MQTT.
         std::deque<Waiting> waiting;
         Fields states;
+        std::deque<Executed> executed;
+        std::optional<std::string> elements;   // la dernière liste donnée par la carte, écrite
+        std::string elementsSent;              // la dernière partie ; vide après une reconnexion
+        int64_t elementsAt = 0;
+
+        // La liste des éléments, gardée par le serveur MQTT. Si la précédente vient de partir,
+        // celle-ci attend la fin de la seconde.
+        void PublishElements()
+        {
+            if (!connected.load())
+            {
+                return;
+            }
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                if (!elements || *elements == elementsSent)
+                {
+                    return;
+                }
+                const int64_t wait = elementsAt + kElementsEveryMs - NowMs();
+                if (wait > 0)
+                {
+                    if (elementsTimer != nullptr && !esp_timer_is_active(elementsTimer))
+                    {
+                        esp_timer_start_once(elementsTimer, static_cast<uint64_t>(wait) * 1000);
+                    }
+                    return;
+                }
+                payload = *elements;
+                elementsSent = payload;
+                elementsAt = NowMs();
+            }
+            if (!Publish(prefix + "elements", payload, true))
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                elementsSent.clear();   // à refaire à la prochaine connexion
+            }
+        }
+
+        // Garde la réponse d'un ordre, pour la redonner s'il arrive de nouveau.
+        void Remember(const std::string& id, const std::string& reply)
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            if (executed.size() == kMaxExecuted)
+            {
+                // Le plus ancien qui a déjà sa réponse : un ordre en cours doit pouvoir être répondu.
+                const auto finished = std::find_if(executed.begin(), executed.end(), [](const Executed& e) { return !e.reply.empty(); });
+                executed.erase(finished != executed.end() ? finished : executed.begin());
+            }
+            executed.push_back({id, reply});
+        }
+
 
         // Chiffre, puis rend la main tout de suite : c'est la tâche MQTT qui envoie.
         // false : pas de liaison, ou plus assez de mémoire.
@@ -123,7 +183,7 @@ namespace kiwibi {
             {
                 return;
             }
-            Contract whole = contract;
+            Contract whole = contract;   // ses sortes d'éléments portent déjà leurs ordres
             for (const Known& known : handlers)
             {
                 whole.orders.emplace_back(known.first, known.info);
@@ -210,14 +270,23 @@ namespace kiwibi {
         {
             const std::string topic = prefix + "replies/" + id;
 
-            // Déjà exécuté : on répond de nouveau, sans recommencer.
-            for (const Executed& previous : executed)
+            // Déjà exécuté : on répond de nouveau, sans recommencer. En cours : la réponse viendra.
+            std::optional<std::string> previous;
             {
-                if (previous.id == id)
+                std::lock_guard<std::mutex> guard(lock);
+                const auto found = std::find_if(executed.begin(), executed.end(), [&](const Executed& e) { return e.id == id; });
+                if (found != executed.end())
                 {
-                    Publish(topic, previous.reply);
-                    return;
+                    previous = found->reply;
                 }
+            }
+            if (previous)
+            {
+                if (!previous->empty())
+                {
+                    Publish(topic, *previous);
+                }
+                return;
             }
 
             const std::optional<Order> order = ReadOrder(payload);
@@ -233,16 +302,50 @@ namespace kiwibi {
                 return;
             }
 
-            const auto handler = std::find_if(handlers.begin(), handlers.end(), [&](const auto& known) { return known.first == order->type; });
-            const Result result = handler == handlers.end() ? Refused("ordre inconnu de cette carte") : handler->second(order->data);
-            ESP_LOGI(TAG, "Ordre « %s » : %s", order->type.c_str(), result.done ? "fait" : "refuse");
-
-            if (executed.size() == kMaxExecuted)
+            Result result = Execute(id, *order);
+            if (result.later)
             {
-                executed.pop_front();
+                ESP_LOGI(TAG, "Ordre « %s » : en cours", order->type.c_str());
+                Remember(id, "");
+                return;
             }
-            executed.push_back({id, WriteReply(result.done, result.error)});
-            Publish(topic, executed.back().reply);
+            ESP_LOGI(TAG, "Ordre « %s » : %s", order->type.c_str(), result.done ? "fait" : "refuse");
+            const std::string reply = WriteReply(result.done, result.error);
+            Remember(id, reply);
+            Publish(topic, reply);
+        }
+
+        Result Execute(const std::string& id, const Order& order)
+        {
+            if (SplitElementOrder(order.type))
+            {
+                const auto known = std::find_if(elementHandlers.begin(), elementHandlers.end(),
+                                                [&](const KnownElementOrder& k) { return k.type == order.type; });
+                const auto element = order.data.find(kElementKey);
+                if (known == elementHandlers.end())
+                {
+                    return Refused("ordre inconnu de cette carte");
+                }
+                if (element == order.data.end() || element->second.empty())
+                {
+                    return Refused("element manquant");
+                }
+                Fields data = order.data;
+                data.erase(kElementKey);
+                return known->handler(id, element->second, data);
+            }
+            const auto handler = std::find_if(handlers.begin(), handlers.end(), [&](const auto& known) { return known.first == order.type; });
+            if (handler == handlers.end())
+            {
+                return Refused("ordre inconnu de cette carte");
+            }
+            Result result = handler->second(order.data);
+            if (result.later)
+            {
+                ESP_LOGW(TAG, "Ordre « %s » : Later() est reserve aux ordres d'element, repondu fait", order.type.c_str());
+                result = Done();
+            }
+            return result;
         }
 
         void OnMessage(const esp_mqtt_event_t& event)
@@ -286,6 +389,11 @@ namespace kiwibi {
                 esp_mqtt_client_subscribe(state.client, (state.prefix + "commands/+").c_str(), 1);
                 state.PublishContract();
                 state.PublishStatus();
+                {
+                    std::lock_guard<std::mutex> guard(state.lock);
+                    state.elementsSent.clear();   // la liste repart à chaque connexion
+                }
+                state.PublishElements();
                 state.SendWaiting(true);
                 break;
             case MQTT_EVENT_DISCONNECTED:
@@ -310,7 +418,15 @@ namespace kiwibi {
     };
 
     Client::Client() : state_(std::make_unique<State>()) {}
-    Client::~Client() { Stop(); }
+    Client::~Client()
+    {
+        Stop();
+        if (state_->elementsTimer != nullptr)
+        {
+            esp_timer_stop(state_->elementsTimer);
+            esp_timer_delete(state_->elementsTimer);
+        }
+    }
 
     void Client::OnOrder(const std::string& type, OrderHandler handler) { state_->handlers.push_back({type, std::move(handler), std::nullopt}); }
 
@@ -325,6 +441,65 @@ namespace kiwibi {
         state_->contract.name = name;
         state_->contract.maker = maker;
         state_->described = true;
+    }
+
+    void Client::DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group)
+    {
+        state_->contract.kinds.push_back({kind, name, group, {}});
+    }
+
+    void Client::OnElementOrder(const std::string& kind, const std::string& code, OrderInfo info, ElementOrderHandler handler)
+    {
+        auto& kinds = state_->contract.kinds;
+        auto found = std::find_if(kinds.begin(), kinds.end(), [&](const ElementKindInfo& k) { return k.kind == kind; });
+        if (found == kinds.end())
+        {
+            ESP_LOGE(TAG, "OnElementOrder « %s.%s » : sorte non declaree (DescribeElementKind d'abord)", kind.c_str(), code.c_str());
+            return;
+        }
+        found->orders.emplace_back(code, std::move(info));
+        state_->elementHandlers.push_back({kind + "." + code, std::move(handler)});
+    }
+
+    bool Client::SetElements(const std::vector<Element>& elements)
+    {
+        std::string problem;
+        std::string written = WriteElements(elements, &problem);
+        if (written.empty())
+        {
+            ESP_LOGE(TAG, "Liste des elements refusee : %s", problem.c_str());
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> guard(state_->lock);
+            if (state_->elements == written)
+            {
+                return true;
+            }
+            state_->elements = std::move(written);
+        }
+        state_->PublishElements();
+        return true;
+    }
+
+    void Client::Reply(const std::string& order, const Result& result)
+    {
+        const std::string reply = WriteReply(result.done, result.error);
+        {
+            std::lock_guard<std::mutex> guard(state_->lock);
+            const auto found = std::find_if(state_->executed.begin(), state_->executed.end(),
+                                            [&](const State::Executed& e) { return e.id == order; });
+            if (found != state_->executed.end())
+            {
+                if (!found->reply.empty())
+                {
+                    return;   // déjà répondu
+                }
+                found->reply = reply;
+            }
+        }
+        ESP_LOGI(TAG, "Ordre %s : %s", order.c_str(), result.done ? "fait" : "refuse");
+        state_->Publish(state_->prefix + "replies/" + order, reply);
     }
 
     void Client::DescribeMeasure(MeasureInfo measure) { state_->contract.measures.push_back(std::move(measure)); }
@@ -349,6 +524,17 @@ namespace kiwibi {
             return false;
         }
         state.lastWill = state.cipher.Close(state.statusTopic, kOffline);
+        if (state.elementsTimer == nullptr)
+        {
+            const esp_timer_create_args_t timer = {
+                .callback = [](void* self) { static_cast<State*>(self)->PublishElements(); },
+                .arg = &state,
+                .dispatch_method = ESP_TIMER_TASK,
+                .name = "kiwibi_elements",
+                .skip_unhandled_events = true,
+            };
+            esp_timer_create(&timer, &state.elementsTimer);
+        }
 
         esp_mqtt_client_config_t config = {};
         config.broker.address.uri = state.connection.address.c_str();
