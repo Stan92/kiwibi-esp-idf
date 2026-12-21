@@ -30,6 +30,12 @@ KEY_LENGTH = 64        # la clé de la carte : le mot de passe MQTT, puis le sec
 RESEND_SECONDS = 60    # sans accusé après ce délai, la mesure est renvoyée
 MAX_WAITING = 60       # envois gardés en mémoire pendant une coupure
 MAX_CONTRACT_BYTES = 16 * 1024
+MAX_ELEMENTS = 64
+MAX_ELEMENTS_BYTES = 16 * 1024
+ELEMENTS_EVERY = 1.0   # la liste des éléments part au plus une fois par seconde
+
+# À rendre par la fonction d'un ordre d'élément : l'ordre est en route, la carte répondra plus tard (reply).
+LATER = object()
 
 
 class Refused(Exception):
@@ -45,6 +51,11 @@ def _parameter(kind, code, name=None, required=True, **more):
 
 def text(code, max_length=None, **more):
     return _parameter("text", code, max=max_length, **more)
+
+
+def color(code, **more):
+    """Six chiffres hexadécimaux en minuscules, sans « # » : « ff8800 ». La luminosité règle l'intensité."""
+    return _parameter("color", code, **more)
 
 
 def number(code, minimum, maximum, unit=None, **more):
@@ -98,7 +109,13 @@ class Device:
         self._measures, self._events = [], []
         self._state = {}
         self._waiting = {}       # id -> [adresse, contenu, heure d'envoi]
-        self._executed = {}      # id de l'ordre -> réponse déjà donnée
+        self._executed = {}      # id de l'ordre -> réponse déjà donnée ; None : elle viendra (LATER)
+        self._kinds = {}         # sorte d'élément -> sa description, ordres compris
+        self._element_handlers = {}   # « light.brightness » -> fonction
+        self._elements = None    # la dernière liste donnée, écrite
+        self._elements_sent = None
+        self._elements_at = 0.0
+        self._elements_timer = None
         self._client = None
         self.connected = False
 
@@ -125,6 +142,18 @@ class Device:
         described = name and {"code": code, "name": name, "group": group, "warning": warning, "lifetime": lifetime,
                               "resend": resend or None, "about": about, "parameters": list(parameters)}
         self._handlers[code] = (handler, described)
+
+    def describe_element_kind(self, kind, name, group=None):
+        """Une sorte d'objet derrière la carte : « light », « Ampoule ». Après describe."""
+        self._kinds[kind] = {"kind": kind, "name": name, "group": group, "orders": []}
+
+    def on_element_order(self, kind, code, handler, name, parameters=(), warning=None, lifetime=None, about=None):
+        """handler(order, element, data) : l'identifiant de l'ordre, celui de l'objet visé, les paramètres.
+        Rend LATER si la réponse viendra plus tard, par reply(order, ...). Sur la radio, une ampoule peut
+        mettre plus d'une minute : donnez une validité qui le permet (lifetime=90)."""
+        self._kinds[kind]["orders"].append({"code": code, "name": name, "warning": warning, "lifetime": lifetime,
+                                            "about": about, "parameters": list(parameters)})
+        self._element_handlers[f"{kind}.{code}"] = handler
 
     # --- La liaison ---
 
@@ -175,6 +204,29 @@ class Device:
         if changed:
             self._publish_status()
 
+    def set_elements(self, elements):
+        """La liste complète des objets : [{"id": "a4c1…", "kind": "light", "name": "Salon", "reachable": True,
+        "state": {"on": "on", "brightness": "80"}}]. Un objet absent a été retiré. Rien ne part si elle n'a
+        pas changé, et au plus une fois par seconde. Appelable avant start : elle part à la connexion."""
+        ids = [element["id"] for element in elements]
+        written = json.dumps(elements, ensure_ascii=False, separators=(",", ":"))
+        if len(elements) > MAX_ELEMENTS or len(set(ids)) != len(ids) or len(written.encode()) > MAX_ELEMENTS_BYTES:
+            raise ValueError("liste refusée : 64 éléments et 16 Ko au plus, identifiants uniques")
+        with self._lock:
+            if written == self._elements:
+                return
+            self._elements = written
+        self._publish_elements()
+
+    def reply(self, order, error=None):
+        """La réponse à un ordre dont la fonction a rendu LATER. error : la raison d'un échec."""
+        answer = {"status": "failed", "error": error} if error else {"status": "done"}
+        with self._lock:
+            if self._executed.get(order) is not None:
+                return   # déjà répondu
+            self._executed[order] = answer
+        self._publish("replies/" + order, answer)
+
     # --- Le reste est interne ---
 
     def _close(self, kind, message):
@@ -211,11 +263,30 @@ class Device:
         contract["measures"] = [clean(m) for m in self._measures]
         contract["events"] = [clean(e) for e in self._events]
         contract["orders"] = [clean(described) if described else code for code, (_, described) in self._handlers.items()]
+        if self._kinds:
+            contract["elements"] = [{**clean(kind), "orders": [clean(o) for o in kind["orders"]]} for kind in self._kinds.values()]
         size = len(json.dumps(contract).encode())
         if size > MAX_CONTRACT_BYTES:   # il serait refusé en entier
             print("kiwibi : contrat de %d octets, Kiwibi le refusera (16 Ko au plus)" % size)
             return
         self._publish("contract", contract, retain=True)
+
+    def _publish_elements(self):
+        """Gardée par le serveur MQTT. Si la précédente vient de partir, celle-ci attend la fin de la seconde."""
+        if not self.connected:
+            return
+        with self._lock:
+            if self._elements is None or self._elements == self._elements_sent:
+                return
+            wait = self._elements_at + ELEMENTS_EVERY - time.time()
+            if wait > 0:
+                if self._elements_timer is None or not self._elements_timer.is_alive():
+                    self._elements_timer = threading.Timer(wait, self._publish_elements)
+                    self._elements_timer.daemon = True
+                    self._elements_timer.start()
+                return
+            written, self._elements_sent, self._elements_at = self._elements, self._elements, time.time()
+        self._publish("elements", written.encode(), retain=True)
 
     def _keep(self, kind, message):
         identifier = os.urandom(16).hex()
@@ -247,6 +318,9 @@ class Device:
         client.subscribe([(self._prefix + "acks/+", 1), (self._prefix + "commands/+", 1)])
         self._publish_contract()   # avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce
         self._publish_status()
+        with self._lock:
+            self._elements_sent = None   # la liste repart à chaque connexion
+        self._publish_elements()
         self._send_waiting(everything=True)
 
     def _on_disconnect(self, client, userdata, flags, reason, properties):
@@ -264,20 +338,36 @@ class Device:
             self._execute(identifier, message)
 
     def _execute(self, identifier, order):
-        reply = self._executed.get(identifier)   # déjà exécuté : on répond de nouveau, sans recommencer
-        if reply is None:
-            expires = order.get("expiresAt")
-            if expires and datetime.fromisoformat(expires.replace("Z", "+00:00")) < datetime.now(timezone.utc):
-                return   # une lampe ne doit pas s'allumer une heure après la demande
-            handler = self._handlers.get(order.get("type"), (None, None))[0]
-            try:
-                if handler is None:
-                    raise Refused("ordre inconnu de cette carte")
-                handler(order.get("data") or {})
-                reply = {"status": "done"}
-            except Refused as refusal:
-                reply = {"status": "failed", "error": str(refusal)}
+        with self._lock:
+            known = identifier in self._executed
+            reply = self._executed.get(identifier)
+        if known:   # déjà exécuté : on répond de nouveau, sans recommencer ; en cours : la réponse viendra
+            if reply is not None:
+                self._publish("replies/" + identifier, reply)
+            return
+        expires = order.get("expiresAt")
+        if expires and datetime.fromisoformat(expires.replace("Z", "+00:00")) < datetime.now(timezone.utc):
+            return   # une lampe ne doit pas s'allumer une heure après la demande
+        kind, data = order.get("type") or "", dict(order.get("data") or {})
+        try:
+            if kind in self._element_handlers:
+                element = data.pop("element", "")
+                if not element:
+                    raise Refused("élément manquant")
+                result = self._element_handlers[kind](identifier, element, data)
+            elif kind in self._handlers:
+                result = self._handlers[kind][0](data)
+            else:
+                raise Refused("ordre inconnu de cette carte")
+            reply = None if result is LATER else {"status": "done"}
+        except Refused as refusal:
+            reply = {"status": "failed", "error": str(refusal)}
+        with self._lock:
+            if identifier in self._executed:   # répondu par reply pendant la fonction
+                return
             self._executed[identifier] = reply
-            while len(self._executed) > 16:
-                del self._executed[next(iter(self._executed))]
-        self._publish("replies/" + identifier, reply)
+            while len(self._executed) > 32:
+                finished = next((key for key, value in self._executed.items() if value is not None), None)
+                del self._executed[finished if finished is not None else next(iter(self._executed))]
+        if reply is not None:
+            self._publish("replies/" + identifier, reply)

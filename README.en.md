@@ -15,7 +15,7 @@ Your program keeps its sensors and actuators. The component handles the rest: co
 | publishes its **settings**: volume, brightness, alarm… | shows them and lets you change them |
 | **describes itself**: its model, measurements, commands | builds its page with no prior knowledge |
 
-> **Project status**: version 0.4, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
+> **Project status**: version 0.5, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.4.0
+    version: v0.5.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -102,6 +102,9 @@ idf.py build flash monitor
 | `Describe(model, name, maker)` | publishes the board's [contract](#describing-your-board-the-contract) |
 | `OnOrder(name, description, function)` | declares a command and describes it to Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
+| `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
+| `SetElements(list)` | announces the list of elements and their state |
+| `Reply(command, result)` | answers an element command whose handler returned `Later()` |
 
 ### Names
 
@@ -169,6 +172,7 @@ Everything is declared before `Start`. The contract is published on every connec
 | `Text(code, length)` | a text field | the text |
 | `Time(code)` | a time picker | `07:30` |
 | `Days(code)` | the days of the week | `135`: Monday, Wednesday, Friday |
+| `Color(code)` | a colour dot and a picker (0.5.0) | `ff8800`, at full intensity |
 | `Of(kind, code)` | a kind newer than this component. A Kiwibi that does not know it shows a text field | depends on the kind |
 
 Each parameter accepts `.Named("Time")`, for a name other than the command's, `.Optional()`, and `.Confidential()` (see below).
@@ -195,6 +199,40 @@ kiwibi.OnOrder("note", note, …);
 - **`confidential`** keeps the data away from AI services: its values, its events, and the alerts about it. An administrator of the account may open it, device by device. It stays visible in Kiwibi like the rest.
 - An older Kiwibi ignores both fields.
 
+### Objects behind the board: elements (0.5.0)
+
+A gateway carries other objects behind it: Zigbee bulbs, for example. Kiwibi shows them in a card of their own, one line per object, with its controls on the line. They are called **elements**.
+
+```cpp
+kiwibi.Describe("light_gateway", "Light gateway", "Workshop");
+
+// The kind of object, then its commands. "Lights": the card's title in Kiwibi.
+kiwibi.DescribeElementKind("light", "Light", "Lights");
+kiwibi::OrderInfo level{"Brightness", {kiwibi::Number("value", 1, 100, "%")}};
+level.lifetimeSeconds = 90;   // over the radio, a bulb may take more than a minute to answer
+kiwibi.OnElementOrder("light", "brightness", level,
+                      [](const std::string& order, const std::string& element, const kiwibi::Fields& data) {
+                          zigbee.SetLevel(element, atoi(data.at("value").c_str()), order);   // goes over the radio
+                          return kiwibi::Later();   // the answer will come later
+                      });
+
+// Later, when the bulb has answered (from any task):
+kiwibi.Reply(order, kiwibi::Done());                         // or kiwibi::Refused("bulb unreachable")
+
+// The full list of objects, in their current state: on every change.
+kiwibi.SetElements({{"a4c138963672c25b", "light", "Living room", true, {{"on", "on"}, {"brightness", "80"}, {"white", "2700"}}, std::nullopt}});
+```
+
+- **`DescribeElementKind(kind, name, group)`** and **`OnElementOrder(kind, code, description, handler)`**: before `Start`, after `Describe`. Kiwibi calls the command `light.brightness`; the handler receives the command's id, the target object's id and the parameters.
+- **`Later()`** says the command is on its way: Kiwibi shows it as "Sent" until the answer, given by **`Reply(command, result)`** before its lifetime ends. One answer per command. `Later()` is for element commands only.
+- **`SetElements(list)`**: the full list. An object missing from it has been removed. Call it from any task, even before `Start`; it is sent on connection, then on every reconnection, at most once a second, and never when it has not changed. `false`: list refused (64 objects and 16 KB at most, unique ids).
+- **An object's id** is stable: lowercase letters, digits and `_`, 40 characters at most, may start with a digit (a bulb's IEEE address fits). The **name** may change, or be empty: Kiwibi then shows the kind and the end of the id, "Light cd12".
+- **`reachable`**: empty until the board knows; `false` greys the line out, with the last known state.
+- **The state** is keyed by command code. For bulbs, Kiwibi knows `on` (`on` or `off`), `brightness` (1 to 100), `white` (in kelvins) and `color` (`ff8800`, without intensity): only one of the last two is in effect. The `name` and `remove` commands go into the line's menu; give `remove` a warning.
+- **`Color(code)`**: a colour parameter, six lowercase hexadecimal digits. Kiwibi brings it to full intensity.
+- **Kiwibi's assistant** reads the objects' names, but not their state, unless an administrator opens it. Mark the name parameter and the "unreachable" event as confidential.
+- **Limits**: 8 kinds, 16 commands per kind.
+
 ### Rules
 
 - **Codes**: lowercase without accents, digits and `_`, a letter first, 40 characters at most. They are only valid for your board: two developers can pick the same one without clashing.
@@ -210,7 +248,7 @@ The contract is just one more message: any program that speaks MQTT and can encr
 
 | Folder | For | Dependencies | Tried |
 |---|---|---|---|
-| [`examples/python`](examples/python) | a computer, a Raspberry Pi | `paho-mqtt`, `cryptography` | against a Kiwibi server, on a PC |
+| [`examples/python`](examples/python) | a computer, a Raspberry Pi. Also `gateway.py`: a gateway and two fake bulbs, for elements (0.5.0) | `paho-mqtt`, `cryptography` | against a Kiwibi server, on a PC |
 | [`examples/dotnet`](examples/dotnet) | .NET 10: computer, Raspberry Pi, service | `MQTTnet` | against a Kiwibi server, on a PC |
 | [`examples/micropython`](examples/micropython) | a board running MicroPython (tried with version 1.29) | none: a single file | against a Kiwibi server, with the PC build of MicroPython; not on a board |
 
@@ -258,6 +296,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 |---|---|---|
 | `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
+| `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<board>/events` | board → server | `{"id":"…","at":"…","type":"motion","data":{}}` |
 | `kiwibi/v1/<board>/photos` | board → server | the same JSON as an event, a line feed, then the JPEG image as is |

@@ -69,6 +69,9 @@ namespace kiwibi {
     Parameter Time(std::string code);
     // « 12345 » : du lundi (1) au vendredi (5).
     Parameter Days(std::string code);
+    // Une couleur : six chiffres hexadécimaux en minuscules, sans « # » (« ff8800 »). Kiwibi la
+    // propose sans intensité : c'est un autre ordre, la luminosité, qui la règle.
+    Parameter Color(std::string code);
     // Une sorte que ce composant ne connaît pas encore par son nom. Un Kiwibi qui ne la connaît
     // pas non plus la montre comme un simple texte.
     Parameter Of(std::string kind, std::string code);
@@ -103,6 +106,18 @@ namespace kiwibi {
         bool confidential = false;
     };
 
+    // Une sorte d'objet que la carte porte derrière elle : les ampoules d'une passerelle Zigbee.
+    // Ses ordres visent un objet à la fois ; Kiwibi les montre dans une carte à part, une ligne par
+    // objet (voir Client::SetElements). Les codes d'ordre du vocabulaire des ampoules (« on »,
+    // « brightness », « white », « color », « name », « remove ») ont leur commande sur la ligne.
+    struct ElementKindInfo
+    {
+        std::string kind{};    // minuscules, chiffres et « _ » : « light »
+        std::string name{};    // « Ampoule »
+        std::string group{};   // le titre de la carte dans Kiwibi ; vide : le nom
+        std::vector<std::pair<std::string, OrderInfo>> orders{};
+    };
+
     struct Contract
     {
         std::string model;   // minuscules, chiffres et « _ » : « desk_lamp »
@@ -112,12 +127,15 @@ namespace kiwibi {
         std::vector<EventInfo> events;
         // Dans l'ordre d'annonce. Sans description : un ordre du vocabulaire commun.
         std::vector<std::pair<std::string, std::optional<OrderInfo>>> orders;
+        std::vector<ElementKindInfo> kinds;
     };
 
     // Limites de Kiwibi : 16 Ko, 64 mesures et événements, 64 ordres, 10 paramètres par ordre,
     // noms de 60 caractères. Un contrat qui les dépasse est refusé en entier.
     constexpr size_t kMaxContractBytes = 16 * 1024;
     constexpr size_t kMaxAbout = 120;
+    constexpr size_t kMaxKinds = 8;          // sortes d'éléments
+    constexpr size_t kMaxKindOrders = 16;    // ordres par sorte
     std::string WriteContract(const Contract& contract);
 
     // Vrai si Kiwibi gardera cette description. Sinon, il l'écarte sans refuser le contrat.

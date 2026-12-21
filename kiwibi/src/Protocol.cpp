@@ -2,6 +2,7 @@
 
 #include "kiwibi/Contract.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -58,6 +59,26 @@ namespace kiwibi {
         }
 
         constexpr int kContractFormat = 1;
+
+        // Un ordre décrit, dans la liste de la carte ou dans celle d'une sorte d'élément.
+        void AddOrder(cJSON* orders, const std::string& code, const OrderInfo& info);
+
+        // « light », « brightness » : minuscules, chiffres et « _ », commençant par une lettre.
+        bool IsCode(const std::string& text)
+        {
+            if (text.empty() || text.size() > 40 || !std::islower(static_cast<unsigned char>(text[0])))
+            {
+                return false;
+            }
+            for (const char c : text)
+            {
+                if (!std::islower(static_cast<unsigned char>(c)) && !std::isdigit(static_cast<unsigned char>(c)) && c != '_')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         void AddAbout(cJSON* json, const std::string& about, bool confidential)
         {
@@ -333,6 +354,7 @@ namespace kiwibi {
     }
 
     Parameter Switch(std::string code) { return Of("switch", std::move(code)); }
+    Parameter Color(std::string code) { return Of("color", std::move(code)); }
     Parameter Time(std::string code) { return Of("time", std::move(code)); }
     Parameter Days(std::string code) { return Of("days", std::move(code)); }
 
@@ -387,11 +409,41 @@ namespace kiwibi {
         cJSON* orders = cJSON_AddArrayToObject(json.get(), "orders");
         for (const auto& [code, info] : contract.orders)
         {
-            if (!info)
+            if (info)
+            {
+                AddOrder(orders, code, *info);
+            }
+            else
             {
                 cJSON_AddItemToArray(orders, cJSON_CreateString(code.c_str()));
-                continue;
             }
+        }
+
+        if (!contract.kinds.empty())
+        {
+            cJSON* kinds = cJSON_AddArrayToObject(json.get(), "elements");
+            for (const ElementKindInfo& kind : contract.kinds)
+            {
+                cJSON* item = cJSON_CreateObject();
+                cJSON_AddItemToArray(kinds, item);
+                cJSON_AddStringToObject(item, "kind", kind.kind.c_str());
+                cJSON_AddStringToObject(item, "name", kind.name.c_str());
+                AddText(item, "group", kind.group);
+                cJSON* list = cJSON_AddArrayToObject(item, "orders");
+                for (const auto& [code, info] : kind.orders)
+                {
+                    AddOrder(list, code, info);
+                }
+            }
+        }
+        return Write(json);
+    }
+
+    namespace {
+
+        void AddOrder(cJSON* orders, const std::string& code, const OrderInfo& order)
+        {
+            const OrderInfo* info = &order;
             cJSON* item = cJSON_CreateObject();
             cJSON_AddItemToArray(orders, item);
             cJSON_AddStringToObject(item, "code", code.c_str());
@@ -446,8 +498,8 @@ namespace kiwibi {
                 }
             }
         }
-        return Write(json);
-    }
+
+    } // namespace
 
     bool IsGoodAbout(const std::string& about)
     {
@@ -511,11 +563,124 @@ namespace kiwibi {
                 check(code, info->about);
             }
         }
+        if (contract.kinds.size() > kMaxKinds)
+        {
+            warnings.push_back(std::to_string(contract.kinds.size()) + " sortes d'elements : Kiwibi refusera le contrat (" +
+                               std::to_string(kMaxKinds) + " au plus)");
+        }
+        for (const ElementKindInfo& kind : contract.kinds)
+        {
+            if (!IsCode(kind.kind))
+            {
+                warnings.push_back("sorte « " + kind.kind + " » : minuscules, chiffres et « _ » seulement, Kiwibi refusera le contrat");
+            }
+            if (kind.orders.size() > kMaxKindOrders)
+            {
+                warnings.push_back("sorte « " + kind.kind + " » : " + std::to_string(kind.orders.size()) +
+                                   " ordres, Kiwibi refusera le contrat (" + std::to_string(kMaxKindOrders) + " au plus)");
+            }
+            for (const auto& [code, info] : kind.orders)
+            {
+                check(kind.kind + "." + code, info.about);
+            }
+        }
         if (written.size() > kMaxContractBytes)
         {
             warnings.push_back("contrat de " + std::to_string(written.size()) + " octets : Kiwibi le refusera (16 Ko au plus)");
         }
         return warnings;
+    }
+
+    bool IsElementId(const std::string& id)
+    {
+        if (id.empty() || id.size() > 40)
+        {
+            return false;
+        }
+        for (const char c : id)
+        {
+            if (!std::islower(static_cast<unsigned char>(c)) && !std::isdigit(static_cast<unsigned char>(c)) && c != '_')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::string WriteElements(const std::vector<Element>& elements, std::string* problem)
+    {
+        const auto refuse = [&](std::string why) {
+            if (problem != nullptr)
+            {
+                *problem = std::move(why);
+            }
+            return std::string();
+        };
+        if (elements.size() > kMaxElements)
+        {
+            return refuse(std::to_string(elements.size()) + " elements : " + std::to_string(kMaxElements) + " au plus");
+        }
+        const Json json(cJSON_CreateArray());
+        std::vector<std::string> seen;
+        for (const Element& element : elements)
+        {
+            if (!IsElementId(element.id))
+            {
+                return refuse("identifiant « " + element.id + " » : minuscules, chiffres et « _ », 40 au plus");
+            }
+            if (std::find(seen.begin(), seen.end(), element.id) != seen.end())
+            {
+                return refuse("identifiant « " + element.id + " » en double");
+            }
+            if (!IsCode(element.kind))
+            {
+                return refuse("sorte « " + element.kind + " » de « " + element.id + " » invalide");
+            }
+            seen.push_back(element.id);
+            cJSON* item = cJSON_CreateObject();
+            cJSON_AddItemToArray(json.get(), item);
+            cJSON_AddStringToObject(item, "id", element.id.c_str());
+            cJSON_AddStringToObject(item, "kind", element.kind.c_str());
+            cJSON_AddStringToObject(item, "name", element.name.c_str());
+            if (element.reachable)
+            {
+                cJSON_AddBoolToObject(item, "reachable", *element.reachable);
+            }
+            if (!element.state.empty())
+            {
+                AddFields(item, "state", element.state);
+            }
+            if (element.orders)
+            {
+                cJSON* orders = cJSON_AddArrayToObject(item, "orders");
+                for (const std::string& code : *element.orders)
+                {
+                    cJSON_AddItemToArray(orders, cJSON_CreateString(code.c_str()));
+                }
+            }
+        }
+        std::string written = Write(json);
+        if (written.size() > kMaxElementsBytes)
+        {
+            return refuse("liste de " + std::to_string(written.size()) + " octets : 16 Ko au plus");
+        }
+        return written;
+    }
+
+    std::optional<std::pair<std::string, std::string>> SplitElementOrder(const std::string& type)
+    {
+        const size_t dot = type.find('.');
+        if (dot == std::string::npos || type.find('.', dot + 1) != std::string::npos)
+        {
+            return std::nullopt;
+        }
+        std::string kind = type.substr(0, dot);
+        std::string code = type.substr(dot + 1);
+        if (!IsCode(kind) || !IsCode(code))
+        {
+            return std::nullopt;
+        }
+        return std::make_pair(std::move(kind), std::move(code));
     }
 
     std::string WriteDate(int64_t seconds)

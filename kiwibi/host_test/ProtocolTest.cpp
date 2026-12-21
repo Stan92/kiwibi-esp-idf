@@ -148,6 +148,51 @@ int main()
     empty.name = "Nue";
     Check(WriteContract(empty) == R"({"contract":1,"model":"bare","name":"Nue","measures":[],"events":[],"orders":[]})", "contrat sans rien de propre");
 
+    // Les sortes d'elements, dans le contrat : apres les ordres de la carte, sous « elements ».
+    Contract gateway;
+    gateway.model = "light_gateway";
+    gateway.name = "Passerelle";
+    OrderInfo level{"Luminosite", {Number("value", 1, 100, "%")}};
+    level.lifetimeSeconds = 90;
+    OrderInfo rename{"Nom", {Text("value", 40).Optional().Confidential()}};
+    gateway.kinds.push_back({"light", "Ampoule", "Ampoules",
+                             {{"brightness", level}, {"color", {"Couleur", {Color("value")}}}, {"name", rename}}});
+    const std::string gatewayText = WriteContract(gateway);
+    Check(gatewayText ==
+              R"({"contract":1,"model":"light_gateway","name":"Passerelle","measures":[],"events":[],"orders":[],)"
+              R"("elements":[{"kind":"light","name":"Ampoule","group":"Ampoules","orders":[)"
+              R"({"code":"brightness","name":"Luminosite","lifetime":90,"parameters":[{"code":"value","kind":"number","min":1,"max":100,"unit":"%"}]},)"
+              R"({"code":"color","name":"Couleur","parameters":[{"code":"value","kind":"color"}]},)"
+              R"({"code":"name","name":"Nom","parameters":[{"code":"value","kind":"text","required":false,"max":40,"confidential":true}]}]}]})",
+          "contrat avec une sorte d'element");
+    Check(ContractWarnings(gateway, gatewayText).empty(), "sorte d'element : rien a signaler");
+    gateway.kinds.push_back({"Bad-Kind", "Autre", "", {}});
+    Check(ContractWarnings(gateway, gatewayText).size() == 1, "une sorte mal nommee est signalee");
+
+    // La liste des elements.
+    std::vector<Element> lights{
+        {"a4c138963672c25b", "light", "Salon", true, {{"on", "on"}, {"brightness", "80"}, {"white", "2703"}}, std::nullopt},
+        {"0017880104abcd12", "light", "", false, {}, std::vector<std::string>{"on", "remove"}},
+        {"0017880104abcd13", "light", "", std::nullopt, {}, std::nullopt},
+    };
+    Check(WriteElements(lights) ==
+              R"([{"id":"a4c138963672c25b","kind":"light","name":"Salon","reachable":true,"state":{"brightness":"80","on":"on","white":"2703"}},)"
+              R"({"id":"0017880104abcd12","kind":"light","name":"","reachable":false,"orders":["on","remove"]},)"
+              R"({"id":"0017880104abcd13","kind":"light","name":""}])",
+          "liste des elements ecrite");
+    Check(WriteElements({}) == "[]", "liste vide : plus aucun element");
+    std::string why;
+    std::vector<Element> twice{lights[0], lights[0]};
+    Check(WriteElements(twice, &why).empty() && why.find("double") != std::string::npos, "un identifiant en double est refuse");
+    Check(WriteElements({{"Salon", "light", "", std::nullopt, {}, std::nullopt}}).empty(), "un identifiant en majuscules est refuse");
+    Check(WriteElements(std::vector<Element>(kMaxElements + 1, lights[2])).empty(), "65 elements sont refuses");
+    Check(IsElementId("0017880104abcd12") && !IsElementId("") && !IsElementId(std::string(41, 'a')), "identifiants");
+
+    // Un ordre d'element : « light.brightness ».
+    const auto split = SplitElementOrder("light.brightness");
+    Check(split && split->first == "light" && split->second == "brightness", "ordre d'element lu");
+    Check(!SplitElementOrder("reboot") && !SplitElementOrder("a.b.c") && !SplitElementOrder(".on"), "un ordre de carte n'en est pas un");
+
     printf(failures == 0 ? "Protocole : tout est bon\n" : "Protocole : %d echec(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

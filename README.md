@@ -15,7 +15,7 @@ Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du 
 | annonce ses **réglages** : volume, luminosité, réveil… | les affiche et permet de les changer |
 | **se décrit elle-même** : son modèle, ses mesures, ses ordres | construit sa page sans rien connaître d'avance |
 
-> **État du projet** : version 0.4, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
+> **État du projet** : version 0.5, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
 
 ## Ce qu'il faut
 
@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.4.0
+    version: v0.5.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -100,6 +100,9 @@ idf.py build flash monitor
 | `Describe(modèle, nom, fabricant)` | publie le [contrat](#décrire-sa-carte--le-contrat) de la carte |
 | `OnOrder(nom, description, fonction)` | déclare un ordre et le décrit à Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | décrit une mesure ou un événement qui n'est pas au catalogue |
+| `DescribeElementKind(…)`, `OnElementOrder(…)` | décrit une sorte d'[élément](#des-objets-derrière-la-carte--les-éléments-050) (une ampoule) et ses ordres |
+| `SetElements(liste)` | annonce la liste des éléments et leur état |
+| `Reply(ordre, résultat)` | répond à un ordre d'élément dont la fonction a rendu `Later()` |
 
 ### Les noms
 
@@ -167,6 +170,7 @@ Tout se déclare avant `Start`. Le contrat est publié à chaque connexion ; Kiw
 | `Text(code, longueur)` | un champ de saisie | le texte |
 | `Time(code)` | un sélecteur d'heure | `07:30` |
 | `Days(code)` | les jours de la semaine | `135` : lundi, mercredi, vendredi |
+| `Color(code)` | un rond de couleur et un sélecteur (0.5.0) | `ff8800`, à pleine intensité |
 | `Of(sorte, code)` | une sorte plus récente que ce composant. Un Kiwibi qui ne la connaît pas montre un champ de texte | selon la sorte |
 
 Chaque paramètre accepte `.Named("Heure")`, pour un nom différent de celui de l'ordre, `.Optional()`, et `.Confidential()` (voir plus bas).
@@ -193,6 +197,40 @@ kiwibi.OnOrder("note", note, …);
 - **`confidential`** garde la donnée hors des services d'IA : ses valeurs, ses événements, et les alertes qui portent dessus. Un administrateur du compte peut l'ouvrir, appareil par appareil. Elle reste visible dans Kiwibi comme les autres.
 - Un Kiwibi plus ancien ignore ces deux champs.
 
+### Des objets derrière la carte : les éléments (0.5.0)
+
+Une passerelle porte d'autres objets derrière elle : des ampoules Zigbee, par exemple. Kiwibi les montre dans une carte à part, une ligne par objet, avec ses commandes sur la ligne. On les appelle des **éléments**.
+
+```cpp
+kiwibi.Describe("light_gateway", "Passerelle d'ampoules", "Atelier");
+
+// La sorte d'objet, puis ses ordres. « Ampoules » : le titre de la carte dans Kiwibi.
+kiwibi.DescribeElementKind("light", "Ampoule", "Ampoules");
+kiwibi::OrderInfo level{"Luminosité", {kiwibi::Number("value", 1, 100, "%")}};
+level.lifetimeSeconds = 90;   // sur la radio, une ampoule peut mettre plus d'une minute à répondre
+kiwibi.OnElementOrder("light", "brightness", level,
+                      [](const std::string& order, const std::string& element, const kiwibi::Fields& data) {
+                          zigbee.SetLevel(element, atoi(data.at("value").c_str()), order);   // part sur la radio
+                          return kiwibi::Later();   // la réponse viendra plus tard
+                      });
+
+// Plus tard, quand l'ampoule a répondu (depuis n'importe quelle tâche) :
+kiwibi.Reply(order, kiwibi::Done());                         // ou kiwibi::Refused("ampoule injoignable")
+
+// La liste complète des objets, dans leur état du moment : à chaque changement.
+kiwibi.SetElements({{"a4c138963672c25b", "light", "Salon", true, {{"on", "on"}, {"brightness", "80"}, {"white", "2700"}}, std::nullopt}});
+```
+
+- **`DescribeElementKind(sorte, nom, groupe)`** et **`OnElementOrder(sorte, code, description, fonction)`** : avant `Start`, après `Describe`. Kiwibi appelle l'ordre `light.brightness` ; la fonction reçoit l'identifiant de l'ordre, celui de l'objet visé, et les paramètres.
+- **`Later()`** dit que l'ordre est en route : Kiwibi le montre « Envoyé » jusqu'à la réponse, donnée par **`Reply(ordre, résultat)`** avant la fin de sa validité. Une seule réponse par ordre. `Later()` est réservé aux ordres d'élément.
+- **`SetElements(liste)`** : la liste complète. Un objet qui n'y est plus a été retiré. Elle s'appelle depuis n'importe quelle tâche, même avant `Start` ; elle part à la connexion, puis à chaque reconnexion, au plus une fois par seconde, et jamais si elle n'a pas changé. `false` : liste refusée (64 objets et 16 Ko au plus, identifiants uniques).
+- **L'identifiant** d'un objet est stable : minuscules, chiffres et `_`, 40 caractères au plus, un chiffre d'abord permis (l'adresse IEEE d'une ampoule convient). Le **nom** peut changer, ou être vide : Kiwibi montre alors la sorte et la fin de l'identifiant, « Ampoule cd12 ».
+- **`reachable`** : vide tant que la carte ne le sait pas ; `false` grise la ligne, avec le dernier état connu.
+- **L'état** se range par code d'ordre. Pour les ampoules, Kiwibi connaît `on` (`on` ou `off`), `brightness` (1 à 100), `white` (en kelvins) et `color` (`ff8800`, sans intensité) : un seul des deux derniers est en vigueur. Les ordres `name` et `remove` vont dans le menu de la ligne ; donnez à `remove` un avertissement.
+- **`Color(code)`** : un paramètre couleur, six chiffres hexadécimaux en minuscules. Kiwibi la ramène à pleine intensité.
+- **L'assistant** de Kiwibi lit les noms des objets, mais pas leur état, sauf si un administrateur l'ouvre. Marquez confidentiels le paramètre du nom et l'événement « injoignable ».
+- **Les limites** : 8 sortes, 16 ordres par sorte.
+
 ### Les règles
 
 - **Les codes** : minuscules sans accent, chiffres et `_`, une lettre d'abord, 40 caractères au plus. Ils ne valent que pour votre carte : deux développeurs peuvent choisir le même sans se gêner.
@@ -208,7 +246,7 @@ Le contrat n'est qu'un message de plus : tout programme qui parle MQTT et sait c
 
 | Dossier | Pour | Dépendances | Essayé |
 |---|---|---|---|
-| [`examples/python`](examples/python) | un ordinateur, un Raspberry Pi | `paho-mqtt`, `cryptography` | contre un serveur Kiwibi, sur PC |
+| [`examples/python`](examples/python) | un ordinateur, un Raspberry Pi. Aussi `gateway.py` : une passerelle et deux fausses ampoules, pour les éléments (0.5.0) | `paho-mqtt`, `cryptography` | contre un serveur Kiwibi, sur PC |
 | [`examples/dotnet`](examples/dotnet) | .NET 10 : ordinateur, Raspberry Pi, service | `MQTTnet` | contre un serveur Kiwibi, sur PC |
 | [`examples/micropython`](examples/micropython) | une carte sous MicroPython (essayé avec la version 1.29) | aucune : un seul fichier | contre un serveur Kiwibi, avec MicroPython pour PC ; pas sur une carte |
 
@@ -256,6 +294,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 |---|---|---|
 | `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
+| `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
 | `kiwibi/v1/<carte>/events` | carte → serveur | `{"id":"…","at":"…","type":"motion","data":{}}` |
 | `kiwibi/v1/<carte>/photos` | carte → serveur | le même JSON qu'un événement, un retour à la ligne, puis l'image JPEG telle quelle |
