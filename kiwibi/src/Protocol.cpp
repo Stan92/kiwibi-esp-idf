@@ -1,6 +1,7 @@
 #include "kiwibi/Protocol.h"
 
 #include "kiwibi/Contract.h"
+#include "kiwibi/Vocabulary.h"
 
 #include <algorithm>
 #include <cctype>
@@ -379,6 +380,7 @@ namespace kiwibi {
         cJSON_AddStringToObject(json.get(), "model", contract.model.c_str());
         cJSON_AddStringToObject(json.get(), "name", contract.name.c_str());
         AddText(json.get(), "maker", contract.maker);
+        AddText(json.get(), "category", contract.category);
 
         cJSON* measures = cJSON_AddArrayToObject(json.get(), "measures");
         for (const MeasureInfo& measure : contract.measures)
@@ -539,9 +541,24 @@ namespace kiwibi {
         return true;
     }
 
+    bool IsKnownCategory(const std::string& category)
+    {
+        static constexpr const char* known[] = {
+            Category::Sensor, Category::Motion, Category::Contact, Category::Camera, Category::Light,
+            Category::Plug, Category::Switch, Category::Climate, Category::Meter, Category::Display,
+            Category::Watch, Category::Radio, Category::Speaker, Category::Gateway, Category::Other,
+        };
+        return std::any_of(std::begin(known), std::end(known), [&](const char* code) { return category == code; });
+    }
+
     std::vector<std::string> ContractWarnings(const Contract& contract, const std::string& written)
     {
         std::vector<std::string> warnings;
+        if (!contract.category.empty() && !IsKnownCategory(contract.category))
+        {
+            // Pas une faute pour Kiwibi : une catégorie plus récente que ce composant est acceptée.
+            warnings.push_back("categorie « " + contract.category + " » inconnue de ce composant : Kiwibi l'ignorera s'il ne la connait pas non plus");
+        }
         const auto check = [&](const std::string& code, const std::string& about) {
             if (!about.empty() && !IsGoodAbout(about))
             {

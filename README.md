@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.5.0
+    version: v0.6.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -98,6 +98,7 @@ idf.py build flash monitor
 | `OnPhotoAnswered(fonction)` | dit si une photo a été rangée ou refusée |
 | `SetState(valeurs)` | annonce l'état des actionneurs et des réglages. N'envoie rien si rien n'a changé |
 | `Describe(modèle, nom, fabricant)` | publie le [contrat](#décrire-sa-carte--le-contrat) de la carte |
+| `SetCategory(catégorie)` | donne le rôle principal de la carte, pour son [icône](#la-catégorie-060) |
 | `OnOrder(nom, description, fonction)` | déclare un ordre et le décrit à Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | décrit une mesure ou un événement qui n'est pas au catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | décrit une sorte d'[élément](#des-objets-derrière-la-carte--les-éléments-050) (une ampoule) et ses ordres |
@@ -108,11 +109,13 @@ idf.py build flash monitor
 
 Les noms ci-dessous sont ceux du catalogue de Kiwibi, son vocabulaire commun, où chaque grandeur a son unité : elle n'est donc jamais envoyée. Pour tout le reste, la carte [se décrit elle-même](#décrire-sa-carte--le-contrat).
 
-- **Mesures** : `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
+- **Mesures** : `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%), `chip_temperature` (°C), `storage_free` (%), `battery` (%, de 0 à 100), `battery_voltage` (V).
 - **Événements** : `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
 - **Ordres** : `notify`, `drawing`, `switch`, `reboot`, `shutdown`, `ask`, et des réglages comme `volume`, `brightness` ou `alarm`.
 
 Deux capteurs de la même grandeur sur une carte se distinguent par un point : `temperature.outside`. En ajouter au catalogue ne demande pas de modifier ce composant.
+
+Depuis la 0.6.0, `kiwibi/Vocabulary.h` (inclus par `Client.h`) les donne en constantes : `kiwibi::Measure::Temperature`, `kiwibi::Event::Motion`… Une faute de frappe ne compile pas. Un nom ajouté à Kiwibi après cette version s'écrit en toutes lettres.
 
 ### Les réglages
 
@@ -231,6 +234,37 @@ kiwibi.SetElements({{"a4c138963672c25b", "light", "Salon", true, {{"on", "on"}, 
 - **L'assistant** de Kiwibi lit les noms des objets, mais pas leur état, sauf si un administrateur l'ouvre. Marquez confidentiels le paramètre du nom et l'événement « injoignable ».
 - **Les limites** : 8 sortes, 16 ordres par sorte.
 
+### La catégorie (0.6.0)
+
+Le rôle principal de la carte, pour son icône dans Kiwibi. **Une seule par carte**, même si elle fait plusieurs choses : une montre qui joue la radio reste une montre, et sa radio apparaît dans sa page avec ses commandes.
+
+```cpp
+kiwibi.Describe("round", "Montre ronde");
+kiwibi.SetCategory(kiwibi::Category::Watch);
+```
+
+| Code | Constante | Pour |
+|---|---|---|
+| `sensor` | `Category::Sensor` | capteur : température, humidité, air… |
+| `motion` | `Category::Motion` | détecteur de présence |
+| `contact` | `Category::Contact` | ouverture d'une porte, d'une fenêtre |
+| `camera` | `Category::Camera` | caméra |
+| `light` | `Category::Light` | lampe, ampoule |
+| `plug` | `Category::Plug` | prise commandée |
+| `switch` | `Category::Switch` | interrupteur, relais |
+| `climate` | `Category::Climate` | chauffage, climatisation, ventilation |
+| `meter` | `Category::Meter` | compteur d'électricité, d'eau |
+| `display` | `Category::Display` | écran |
+| `watch` | `Category::Watch` | montre, horloge |
+| `radio` | `Category::Radio` | radio |
+| `speaker` | `Category::Speaker` | enceinte, sonnette |
+| `gateway` | `Category::Gateway` | passerelle vers d'autres objets |
+| `other` | `Category::Other` | autre |
+
+- **Facultative** : sans elle, Kiwibi devine d'après les mesures, les événements et les ordres. Un administrateur peut aussi la choisir dans Kiwibi ; celle de la carte l'emporte.
+- **Une catégorie inconnue** n'empêche rien : Kiwibi l'ignore et accepte le contrat. Le composant la signale dans le journal de la carte (`ContractWarnings`).
+- Un Kiwibi qui ne connaît pas encore les catégories ignore ce champ.
+
 ### Les règles
 
 - **Les codes** : minuscules sans accent, chiffres et `_`, une lettre d'abord, 40 caractères au plus. Ils ne valent que pour votre carte : deux développeurs peuvent choisir le même sans se gêner.
@@ -259,7 +293,7 @@ KIWIBI_CODE="mqtts://…" python lamp.py
 KIWIBI_CODE="mqtts://…" dotnet run
 ```
 
-Dans ces clients, `about` et `confidential` sont des arguments nommés : `describe_measure("glow", "Éclat", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)` ; en .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` et `new OrderInfo(…) { About = "…" }`. Au-delà de 16 Ko, ils n'envoient pas le contrat et l'écrivent sur la sortie.
+Dans ces clients, la catégorie est un argument de `describe` : `describe("desk_lamp", "Lampe de bureau", category=kiwibi.Category.LIGHT)` ; en .NET, `Describe(…, category: Category.Light)`. Les mêmes constantes existent pour les mesures et les événements (`kiwibi.Measure.TEMPERATURE`, `Measure.Temperature`). `about` et `confidential` sont des arguments nommés : `describe_measure("glow", "Éclat", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)` ; en .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` et `new OrderInfo(…) { About = "…" }`. Au-delà de 16 Ko, ils n'envoient pas le contrat et l'écrivent sur la sortie.
 
 Sous MicroPython, copiez `kiwibi.py` et `lamp.py` sur la carte, puis remplissez le Wi-Fi et le code de connexion en tête de `lamp.py`. Trois différences avec les autres clients :
 
@@ -309,7 +343,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 **Contrat** : ce qui est vide peut être omis ; un simple code dans une liste renvoie au vocabulaire commun.
 
 ```json
-{ "contract": 1, "model": "desk_lamp", "name": "Lampe de bureau", "maker": "Atelier",
+{ "contract": 1, "model": "desk_lamp", "name": "Lampe de bureau", "maker": "Atelier", "category": "light",
   "measures": [{ "code": "glow", "name": "Éclat", "unit": "lm", "decimals": 0, "about": "Lumière émise par la lampe." },
                { "code": "presence_level", "name": "Présence", "unit": "%", "decimals": 0, "confidential": true }],
   "events":   [{ "code": "knocked", "name": "Lampe renversée", "alert": true }],

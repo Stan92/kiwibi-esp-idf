@@ -38,6 +38,57 @@ ELEMENTS_EVERY = 1.0   # la liste des éléments part au plus une fois par secon
 LATER = object()
 
 
+# --- Le vocabulaire de Kiwibi : kiwibi.Category.WATCH plutôt que "watch" ---
+# Ce ne sont que des textes : un code ajouté à Kiwibi après cette version s'emploie en toutes lettres.
+
+class Category:
+    """Le rôle principal de la carte, pour son icône (describe(..., category=)). Une seule par carte."""
+    SENSOR = "sensor"       # capteur : température, humidité, air…
+    MOTION = "motion"       # détecteur de présence
+    CONTACT = "contact"     # ouverture d'une porte, d'une fenêtre
+    CAMERA = "camera"
+    LIGHT = "light"         # lampe, ampoule
+    PLUG = "plug"           # prise commandée
+    SWITCH = "switch"       # interrupteur, relais
+    CLIMATE = "climate"     # chauffage, climatisation, ventilation
+    METER = "meter"         # compteur d'électricité, d'eau
+    DISPLAY = "display"     # écran
+    WATCH = "watch"         # montre, horloge
+    RADIO = "radio"
+    SPEAKER = "speaker"     # enceinte, sonnette
+    GATEWAY = "gateway"     # passerelle vers d'autres objets
+    OTHER = "other"
+
+
+class Measure:
+    """Mesures du vocabulaire commun : Kiwibi en connaît le nom et l'unité, rien à décrire."""
+    TEMPERATURE = "temperature"            # °C
+    HUMIDITY = "humidity"                  # %
+    PRESSURE = "pressure"                  # hPa
+    LIGHT = "light"                        # lux
+    SOUND = "sound"                        # dB
+    GAS_LEVEL = "gas_level"                # %, valeur brute
+    GAS_RESISTANCE = "gas_resistance"      # Ω
+    CHIP_TEMPERATURE = "chip_temperature"  # °C
+    STORAGE_FREE = "storage_free"          # % de la carte mémoire
+    BATTERY = "battery"                    # %, de 0 à 100
+    BATTERY_VOLTAGE = "battery_voltage"    # V
+
+
+class Event:
+    """Événements du vocabulaire commun."""
+    MOTION = "motion"
+    PERSON = "person"
+    SNAPSHOT = "snapshot"
+    MOVED = "moved"
+    WINDOW_OPEN = "window_open"
+    AIR_POOR = "air_poor"
+    GAS_ALARM = "gas_alarm"
+
+
+CATEGORIES = {value for key, value in vars(Category).items() if key.isupper()}
+
+
 class Refused(Exception):
     """À lever dans la fonction d'un ordre : la raison est montrée à l'utilisateur."""
 
@@ -121,9 +172,12 @@ class Device:
 
     # --- Avant start : ce que la carte sait faire ---
 
-    def describe(self, model, name, maker=None):
-        """Le modèle de la carte. C'est cet appel qui fait publier le contrat."""
-        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker}
+    def describe(self, model, name, maker=None, category=None):
+        """Le modèle de la carte. C'est cet appel qui fait publier le contrat.
+        category : son rôle principal, pour l'icône (Category.WATCH) ; sans, Kiwibi le devine."""
+        if category and category not in CATEGORIES:
+            print("kiwibi : catégorie « %s » inconnue de cette version, Kiwibi l'ignorera s'il ne la connaît pas non plus" % category)
+        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker, "category": category}
 
     def describe_measure(self, code, name, unit=None, decimals=1, about=None, confidential=False):
         """about : une phrase de 120 caractères au plus, sans adresse web ni balise.

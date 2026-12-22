@@ -456,6 +456,8 @@ namespace kiwibi {
         state_->described = true;
     }
 
+    void Client::SetCategory(const std::string& category) { state_->contract.category = category; }
+
     void Client::DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group)
     {
         state_->contract.kinds.push_back({kind, name, group, {}});

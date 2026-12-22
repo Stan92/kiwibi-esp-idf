@@ -36,6 +36,58 @@ MAX_PACKET = 8192      # un message plus long n'est pas lu
 MAX_CONTRACT_BYTES = 16 * 1024
 
 
+# --- Le vocabulaire de Kiwibi / Kiwibi's vocabulary: kiwibi.Category.WATCH rather than "watch" ---
+# Ce ne sont que des textes / These are plain strings: a code added to Kiwibi later is written out in full.
+
+class Category:
+    """Le rôle principal de la carte, pour son icône. / The board's main role, for its icon (describe(..., category=))."""
+    SENSOR = "sensor"       # capteur : température, humidité, air…
+    MOTION = "motion"       # détecteur de présence
+    CONTACT = "contact"     # ouverture d'une porte, d'une fenêtre
+    CAMERA = "camera"
+    LIGHT = "light"         # lampe, ampoule
+    PLUG = "plug"           # prise commandée
+    SWITCH = "switch"       # interrupteur, relais
+    CLIMATE = "climate"     # chauffage, climatisation, ventilation
+    METER = "meter"         # compteur d'électricité, d'eau
+    DISPLAY = "display"     # écran
+    WATCH = "watch"         # montre, horloge
+    RADIO = "radio"
+    SPEAKER = "speaker"     # enceinte, sonnette
+    GATEWAY = "gateway"     # passerelle vers d'autres objets
+    OTHER = "other"
+
+
+class Measure:
+    """Mesures communes, rien à décrire. / Shared measures, nothing to describe."""
+    TEMPERATURE = "temperature"            # °C
+    HUMIDITY = "humidity"                  # %
+    PRESSURE = "pressure"                  # hPa
+    LIGHT = "light"                        # lux
+    SOUND = "sound"                        # dB
+    GAS_LEVEL = "gas_level"                # %, valeur brute
+    GAS_RESISTANCE = "gas_resistance"      # Ω
+    CHIP_TEMPERATURE = "chip_temperature"  # °C
+    STORAGE_FREE = "storage_free"          # % de la carte mémoire
+    BATTERY = "battery"                    # %, de 0 à 100
+    BATTERY_VOLTAGE = "battery_voltage"    # V
+
+
+class Event:
+    """Événements communs. / Shared events."""
+    MOTION = "motion"
+    PERSON = "person"
+    SNAPSHOT = "snapshot"
+    MOVED = "moved"
+    WINDOW_OPEN = "window_open"
+    AIR_POOR = "air_poor"
+    GAS_ALARM = "gas_alarm"
+
+
+CATEGORIES = ("sensor", "motion", "contact", "camera", "light", "plug", "switch", "climate", "meter",
+              "display", "watch", "radio", "speaker", "gateway", "other")
+
+
 class Refused(Exception):
     """À lever dans la fonction d'un ordre : la raison est montrée à l'utilisateur.
     Raise it from a command handler: the reason is shown to the user."""
@@ -214,10 +266,13 @@ class Device:
 
     # --- Avant start : ce que la carte sait faire / Before start: what the board can do ---
 
-    def describe(self, model, name, maker=None):
+    def describe(self, model, name, maker=None, category=None):
         """Le modèle de la carte. C'est cet appel qui fait publier le contrat.
-        The board's model. This call is what makes the contract published."""
-        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker}
+        The board's model. This call is what makes the contract published.
+        category : rôle principal, pour l'icône / main role, for the icon (Category.WATCH)."""
+        if category and category not in CATEGORIES:
+            print("kiwibi : categorie « %s » inconnue de cette version, Kiwibi l'ignorera s'il ne la connait pas non plus" % category)
+        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker, "category": category}
 
     def describe_measure(self, code, name, unit=None, decimals=1, about=None, confidential=False):
         """about : une phrase de 120 caractères au plus, sans adresse web ni balise.

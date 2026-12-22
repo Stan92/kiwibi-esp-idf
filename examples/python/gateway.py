@@ -66,7 +66,7 @@ def answer(order, element, code, value):
     device.reply(order, error)
 
 
-device.describe("light_gateway", "Passerelle d'ampoules", maker="Atelier")
+device.describe("light_gateway", "Passerelle d'ampoules", maker="Atelier", category=kiwibi.Category.GATEWAY)
 device.describe_measure("signal", "Signal Wi-Fi", unit="dBm", decimals=0)
 device.describe_event("light_lost", "Ampoule injoignable", confidential=True)
 device.describe_element_kind("light", "Ampoule", group="Ampoules")

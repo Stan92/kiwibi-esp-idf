@@ -23,6 +23,7 @@ static void DeclareOrders()
     // La carte se décrit elle-même : Kiwibi n'a rien à connaître d'avance.
     // The board describes itself: Kiwibi needs no prior knowledge of it.
     client.Describe("example_lamp", "Example lamp", "kiwibi-esp-idf");
+    client.SetCategory(kiwibi::Category::Light);   // its icon in Kiwibi
 
     // Un ordre et sa description. / A command and its description.
     client.OnOrder("lamp", {"Lamp", {kiwibi::Switch("value")}, "Light"}, [](const kiwibi::Fields& data) {
@@ -78,7 +79,7 @@ extern "C" void app_main()
         const double temperature = 20.0 + (esp_get_free_heap_size() % 50) / 10.0;
         if (linked)
         {
-            client.Measure({{"temperature", temperature}, {"free_memory", esp_get_free_heap_size() / 1024.0}});
+            client.Measure({{kiwibi::Measure::Temperature, temperature}, {"free_memory", esp_get_free_heap_size() / 1024.0}});
         }
         vTaskDelay(pdMS_TO_TICKS(60 * 1000));
     }
