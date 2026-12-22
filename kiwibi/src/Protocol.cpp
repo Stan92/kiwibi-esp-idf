@@ -308,12 +308,36 @@ namespace kiwibi {
         return Write(json);
     }
 
+    bool IsVersion(const std::string& text)
+    {
+        int numbers = 0;
+        size_t digits = 0;
+        for (const char c : text)
+        {
+            if (std::isdigit(static_cast<unsigned char>(c)))
+            {
+                ++digits;
+            }
+            else if (c == '.' && digits > 0 && numbers < 2)
+            {
+                ++numbers;
+                digits = 0;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return numbers == 2 && digits > 0;
+    }
+
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
                             bool described)
     {
         const Json json(cJSON_CreateObject());
         cJSON_AddBoolToObject(json.get(), "online", true);
         cJSON_AddStringToObject(json.get(), "version", version.c_str());
+        cJSON_AddStringToObject(json.get(), "sdk", kSdkVersion);
         cJSON* names = cJSON_AddArrayToObject(json.get(), "capabilities");
         for (const std::string& name : capabilities)
         {

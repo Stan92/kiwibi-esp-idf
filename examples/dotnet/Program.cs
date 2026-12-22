@@ -13,7 +13,7 @@ var code = Environment.GetEnvironmentVariable("KIWIBI_CODE") ?? throw new Invali
 var interval = TimeSpan.FromSeconds(double.Parse(Environment.GetEnvironmentVariable("KIWIBI_INTERVAL") ?? "60"));
 var lamp = new Dictionary<string, string> { ["glow_level"] = "50", ["mood"] = "warm" };
 
-await using var device = new KiwibiDevice(code, version: "1.0");
+await using var device = new KiwibiDevice(code, version: "1.0.0");
 
 // Un réglage : la carte le retient, puis annonce sa nouvelle valeur.
 // A setting: the board keeps it, then publishes its new value.

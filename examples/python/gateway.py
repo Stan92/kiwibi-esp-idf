@@ -21,7 +21,7 @@ lights = {
     "a4c138963672c25b": {"name": "Salon", "reachable": True, "state": {"on": "on", "brightness": "80", "white": "2700"}},
     "0017880104abcd12": {"name": "", "reachable": False, "state": {"on": "off", "brightness": "50"}},
 }
-device = kiwibi.Device(os.environ["KIWIBI_CODE"], version="1.0")
+device = kiwibi.Device(os.environ["KIWIBI_CODE"], version="1.0.0")
 
 
 def announce():

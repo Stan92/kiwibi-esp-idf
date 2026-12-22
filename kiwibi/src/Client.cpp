@@ -523,6 +523,11 @@ namespace kiwibi {
         State& state = *state_;
         state.connection = *connection;   // gardée : le client MQTT lit le certificat à chaque connexion
         state.version = version;
+        if (!IsVersion(version))
+        {
+            // Rien n'est refusé : Kiwibi montre la version telle quelle.
+            ESP_LOGW(TAG, "Version « %s » : la forme attendue est « 1.2.0 » (PROJECT_VER du CMakeLists.txt du projet)", version.c_str());
+        }
         state.prefix = connection->root + "/v1/" + connection->device + "/";
         state.statusTopic = state.prefix + "status";
         if (!state.cipher.SetSecret(connection->secret))

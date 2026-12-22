@@ -4,6 +4,7 @@
 #include <string>
 
 #include "driver/gpio.h"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -70,7 +71,7 @@ extern "C" void app_main()
 
     // Sans code, la carte fonctionne sans Kiwibi. / Without a code, the board runs without Kiwibi.
     const std::string code = CONFIG_KIWIBI_CONNECTION_CODE;
-    const bool linked = !code.empty() && client.Start(code, "1.0");
+    const bool linked = !code.empty() && client.Start(code, esp_app_get_description()->version);
     ESP_LOGI(TAG, "Kiwibi: %s", linked ? "on" : "off");
 
     while (true)

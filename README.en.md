@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.6.0
+    version: v0.7.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -63,7 +63,7 @@ void Connect(const std::string& code)   // once Wi-Fi is connected
     });
 
     // 2. The connection. false: the code is invalid.
-    client.Start(code, "1.0");
+    client.Start(code, "1.0.0");
 }
 
 void EveryMinute()
@@ -91,7 +91,7 @@ idf.py build flash monitor
 | Function | Purpose |
 |---|---|
 | `OnOrder(name, function)` | declares a command. Kiwibi only offers declared commands, in this order |
-| `Start(code, version)` | connects, then reconnects by itself after an outage. `version` is your program's version |
+| `Start(code, version)` | connects, then reconnects by itself after an outage. `version` is your program's version, in the form `1.2.0`: see [Versions](#versions-070) |
 | `Stop()` | announces that the board is leaving, then disconnects. Also call it before a deliberate restart |
 | `IsConnected()` | tells whether the board is currently connected |
 | `Measure(values)` | sends numbers |
@@ -106,6 +106,24 @@ idf.py build flash monitor
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
 | `SetElements(list)` | announces the list of elements and their state |
 | `Reply(command, result)` | answers an element command whose handler returned `Later()` |
+
+### Versions (0.7.0)
+
+The board sends Kiwibi two numbers, shown on its page: **your program's**, given to `Start`, and **this component's**, added by itself.
+
+Give your program a version in the form `1.2.0` (three numbers), in the project's `CMakeLists.txt`, then pass it to `Start`:
+
+```cmake
+set(PROJECT_VER "1.2.0")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+```
+
+```cpp
+#include "esp_app_desc.h"
+kiwibi.Start(code, esp_app_get_description()->version);
+```
+
+Without `PROJECT_VER`, ESP-IDF uses the last git commit id (`3628ec0-dirty`). A version of another form is not refused: the component writes it in the board's log, and Kiwibi shows it as it is.
 
 ### Names
 
@@ -159,7 +177,7 @@ kiwibi.OnOrder("glow_level", {"Level", {kiwibi::Number("value", 1, 100, "%")}, "
 kiwibi.OnOrder("mood", {"Mood", {kiwibi::Choose("value", {{"warm", "Warm"}, {"cold", "Cold"}})}, "Light"}, …);
 kiwibi.OnOrder("blink", {"Blink", {}, "Light", "The lamp will blink."}, …);   // no parameter: a button
 
-kiwibi.Start(code, "1.0");
+kiwibi.Start(code, "1.0.0");
 ```
 
 Everything is declared before `Start`. The contract is published on every connection; Kiwibi only reads it again when it has changed.
@@ -328,7 +346,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
-| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

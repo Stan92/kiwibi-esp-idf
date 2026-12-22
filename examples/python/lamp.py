@@ -14,7 +14,7 @@ import time
 import kiwibi
 
 lamp = {"glow_level": "50", "mood": "warm"}
-device = kiwibi.Device(os.environ["KIWIBI_CODE"], version="1.0")
+device = kiwibi.Device(os.environ["KIWIBI_CODE"], version="1.0.0")
 
 
 def setting(name):

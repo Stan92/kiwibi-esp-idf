@@ -6,6 +6,9 @@ set -e
 json=$(realpath "${1:?indiquer le dossier de cJSON.c}")
 crypto=$(realpath "${2:?indiquer le dossier ESP-IDF}")/components/mbedtls/mbedtls/tf-psa-crypto
 cd "$(dirname "$0")"
+# La version envoyée à Kiwibi doit être celle du composant publié.
+published=$(sed -n 's/^version: "\(.*\)"/\1/p' ../idf_component.yml | tr -d '\r')
+grep -q "kSdkVersion = \"$published\"" ../include/kiwibi/Protocol.h || { echo "kSdkVersion differe de idf_component.yml ($published)"; exit 1; }
 out=$(mktemp -d)
 gcc -c "$json/cJSON.c" -o "$out/cJSON.o"
 g++ -std=c++20 -Wall -Wextra -Werror -I ../include -I "$json" ProtocolTest.cpp ../src/Protocol.cpp "$out/cJSON.o" -o "$out/protocol"
