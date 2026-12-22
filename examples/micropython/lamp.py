@@ -61,7 +61,7 @@ def blink(data):
     print("la lampe clignote / the lamp blinks")
 
 
-device.describe("desk_lamp", "Lampe de bureau", maker="Atelier")
+device.describe("desk_lamp", "Lampe de bureau", maker="Atelier", category=kiwibi.Category.LIGHT)
 device.describe_measure("glow", "Éclat", unit="lm", decimals=0,
                         about="Lumière émise par la lampe, mesurée par son capteur.")
 device.describe_event("knocked", "Lampe renversée", alert=True)
@@ -85,5 +85,5 @@ while True:
         measured_at = now
         # « temperature » appartient au vocabulaire commun de Kiwibi : elle n'a pas à être décrite.
         # "temperature" belongs to Kiwibi's shared vocabulary: no need to describe it.
-        device.measure({"glow": 400 + os.urandom(1)[0] % 40, "temperature": 21.5})
+        device.measure({"glow": 400 + os.urandom(1)[0] % 40, kiwibi.Measure.TEMPERATURE: 21.5})
     time.sleep(0.1)

@@ -32,7 +32,7 @@ def blink(data):
     print("la lampe clignote", flush=True)
 
 
-device.describe("desk_lamp", "Lampe de bureau", maker="Atelier")
+device.describe("desk_lamp", "Lampe de bureau", maker="Atelier", category=kiwibi.Category.LIGHT)
 device.describe_measure("glow", "Éclat", unit="lm", decimals=0,
                         about="Lumière émise par la lampe, mesurée par son capteur.")
 device.describe_event("knocked", "Lampe renversée", alert=True)
@@ -48,7 +48,7 @@ device.start()
 try:
     while True:
         # « temperature » appartient au vocabulaire commun de Kiwibi : elle n'a pas à être décrite.
-        device.measure({"glow": 400 + random.randint(0, 40), "temperature": 21.5})
+        device.measure({"glow": 400 + random.randint(0, 40), kiwibi.Measure.TEMPERATURE: 21.5})
         time.sleep(float(os.environ.get("KIWIBI_INTERVAL", "60")))
 except KeyboardInterrupt:
     device.stop()

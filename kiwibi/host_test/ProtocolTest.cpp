@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "kiwibi/Contract.h"
+#include "kiwibi/Vocabulary.h"
 #include "kiwibi/Protocol.h"
 
 static int failures = 0;
@@ -120,6 +121,20 @@ int main()
               R"({"code":"value","kind":"number","min":1,"max":9,"confidential":true}]}]})",
           "contrat avec descriptions");
     Check(ContractWarnings(told, toldText).empty(), "rien a signaler");
+
+    // La categorie : ecrite apres le fabricant ; une inconnue est signalee, pas refusee.
+    Contract watch;
+    watch.model = "round";
+    watch.name = "Montre";
+    watch.category = Category::Watch;
+    const std::string watchText = WriteContract(watch);
+    Check(watchText == R"({"contract":1,"model":"round","name":"Montre","category":"watch","measures":[],"events":[],"orders":[]})",
+          "categorie ecrite");
+    Check(ContractWarnings(watch, watchText).empty(), "categorie connue : rien a signaler");
+    watch.category = "wach";
+    Check(ContractWarnings(watch, WriteContract(watch)).size() == 1, "categorie inconnue signalee");
+    Check(IsKnownCategory(Category::Speaker) && IsKnownCategory("radio") && !IsKnownCategory("audio") && !IsKnownCategory(""),
+          "liste des categories");
 
     // La meme regle que le serveur.
     for (const char* good : {"Résistance du capteur de gaz : plus elle est haute, plus l'air est propre.",

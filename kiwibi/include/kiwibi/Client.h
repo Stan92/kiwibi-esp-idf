@@ -32,6 +32,7 @@
 
 #include "kiwibi/Contract.h"
 #include "kiwibi/Protocol.h"
+#include "kiwibi/Vocabulary.h"
 
 namespace kiwibi {
 
@@ -78,6 +79,9 @@ namespace kiwibi {
         // Le modèle de la carte. C'est cet appel qui fait publier le contrat : sans lui, les
         // descriptions ci-dessous restent dans la carte, et tout vient du catalogue de Kiwibi.
         void Describe(const std::string& model, const std::string& name, const std::string& maker = "");
+        // Le rôle principal de la carte, pour son icône dans Kiwibi : kiwibi::Category::Watch (Vocabulary.h).
+        // Une seule, même pour une carte qui fait plusieurs choses. Sans cet appel, Kiwibi la devine.
+        void SetCategory(const std::string& category);
         // Un ordre avec sa description : Kiwibi n'a pas besoin de le connaître d'avance.
         void OnOrder(const std::string& type, OrderInfo info, OrderHandler handler);
         // Une mesure ou un événement qui n'est pas dans le vocabulaire commun de Kiwibi.

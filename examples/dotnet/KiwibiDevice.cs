@@ -19,6 +19,33 @@ namespace Kiwibi;
 /// <summary>À lever dans la fonction d'un ordre : la raison est montrée à l'utilisateur. / Throw it from a command handler: the reason is shown to the user.</summary>
 public sealed class RefusedException(string reason) : Exception(reason);
 
+/// <summary>Le rôle principal de la carte, pour son icône : une seule par carte. / The board's main role, for its icon: one per board.</summary>
+public static class Category
+{
+    public const string Sensor = "sensor", Motion = "motion", Contact = "contact", Camera = "camera", Light = "light",
+        Plug = "plug", Switch = "switch", Climate = "climate", Meter = "meter", Display = "display", Watch = "watch",
+        Radio = "radio", Speaker = "speaker", Gateway = "gateway", Other = "other";
+
+    /// <summary>Celles que connaît cette version. / Those this version knows.</summary>
+    public static readonly IReadOnlySet<string> Known = new HashSet<string>
+        { Sensor, Motion, Contact, Camera, Light, Plug, Switch, Climate, Meter, Display, Watch, Radio, Speaker, Gateway, Other };
+}
+
+/// <summary>Mesures communes : Kiwibi en connaît le nom et l'unité, rien à décrire. / Shared measures: nothing to describe.</summary>
+public static class Measure
+{
+    public const string Temperature = "temperature", Humidity = "humidity", Pressure = "pressure", Light = "light", Sound = "sound",
+        GasLevel = "gas_level", GasResistance = "gas_resistance", ChipTemperature = "chip_temperature", StorageFree = "storage_free",
+        Battery = "battery", BatteryVoltage = "battery_voltage";
+}
+
+/// <summary>Événements communs. / Shared events.</summary>
+public static class Event
+{
+    public const string Motion = "motion", Person = "person", Snapshot = "snapshot", Moved = "moved", WindowOpen = "window_open",
+        AirPoor = "air_poor", GasAlarm = "gas_alarm";
+}
+
 public sealed record Choice(string Code, string Name);
 
 /// <summary>Une donnée à fournir avec un ordre. / A value to provide with a command.</summary>
@@ -132,7 +159,13 @@ public sealed class KiwibiDevice : IAsyncDisposable
     // --- Avant StartAsync : ce que la carte sait faire / Before StartAsync: what the board can do ---
 
     /// <summary>Le modèle de la carte. C'est cet appel qui fait publier le contrat. / The board's model. This call is what makes the contract published.</summary>
-    public void Describe(string model, string name, string? maker = null) => _contract = new { contract = 1, model, name, maker };
+    /// <param name="category">Son rôle principal, pour l'icône (<see cref="Category"/>) ; sans, Kiwibi le devine. / Its main role, for the icon; without it, Kiwibi guesses.</param>
+    public void Describe(string model, string name, string? maker = null, string? category = null)
+    {
+        if (category is not null && !Category.Known.Contains(category))
+            Console.Error.WriteLine($"kiwibi : catégorie « {category} » inconnue de cette version, Kiwibi l'ignorera s'il ne la connaît pas non plus");
+        _contract = new { contract = 1, model, name, maker, category };
+    }
 
     /// <param name="about">Une phrase de 120 caractères au plus, sans adresse web ni balise. / One sentence, 120 characters at most, with no web address or tag.</param>
     /// <param name="confidential">Les valeurs ne vont à aucun service d'IA, sauf si un administrateur l'accepte. / Values go to no AI service, unless an administrator allows it.</param>

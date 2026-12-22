@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.5.0
+    version: v0.6.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -100,6 +100,7 @@ idf.py build flash monitor
 | `OnPhotoAnswered(function)` | tells whether a photo was stored or rejected |
 | `SetState(values)` | publishes the state of actuators and settings. Sends nothing if nothing changed |
 | `Describe(model, name, maker)` | publishes the board's [contract](#describing-your-board-the-contract) |
+| `SetCategory(category)` | gives the board's main role, for its [icon](#category-060) |
 | `OnOrder(name, description, function)` | declares a command and describes it to Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
@@ -110,11 +111,13 @@ idf.py build flash monitor
 
 The names below come from the Kiwibi catalogue, its shared vocabulary, where each quantity has its unit, so the unit is never sent. For everything else, the board [describes itself](#describing-your-board-the-contract).
 
-- **Measurements**: `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%).
+- **Measurements**: `temperature` (°C), `humidity` (%), `pressure` (hPa), `light` (lux), `sound` (dB), `gas_resistance` (Ω), `gas_level` (%), `chip_temperature` (°C), `storage_free` (%), `battery` (%, 0 to 100), `battery_voltage` (V).
 - **Events**: `motion`, `gas_alarm`, `window_open`, `air_poor`, `moved`, `person`, `snapshot`.
 - **Commands**: `notify`, `drawing`, `switch`, `reboot`, `shutdown`, `ask`, and settings such as `volume`, `brightness` or `alarm`.
 
 Two sensors of the same quantity on one board are told apart with a dot: `temperature.outside`. Adding names to the catalogue does not require changing this component.
+
+Since 0.6.0, `kiwibi/Vocabulary.h` (included by `Client.h`) provides them as constants: `kiwibi::Measure::Temperature`, `kiwibi::Event::Motion`… A typo does not compile. A name added to Kiwibi after this version is written out in full.
 
 ### Settings
 
@@ -233,6 +236,37 @@ kiwibi.SetElements({{"a4c138963672c25b", "light", "Living room", true, {{"on", "
 - **Kiwibi's assistant** reads the objects' names, but not their state, unless an administrator opens it. Mark the name parameter and the "unreachable" event as confidential.
 - **Limits**: 8 kinds, 16 commands per kind.
 
+### Category (0.6.0)
+
+The board's main role, for its icon in Kiwibi. **One per board**, even if it does several things: a watch that plays the radio stays a watch, and its radio appears on its page with its commands.
+
+```cpp
+kiwibi.Describe("round", "Round watch");
+kiwibi.SetCategory(kiwibi::Category::Watch);
+```
+
+| Code | Constant | For |
+|---|---|---|
+| `sensor` | `Category::Sensor` | sensor: temperature, humidity, air… |
+| `motion` | `Category::Motion` | presence detector |
+| `contact` | `Category::Contact` | door or window opening |
+| `camera` | `Category::Camera` | camera |
+| `light` | `Category::Light` | lamp, bulb |
+| `plug` | `Category::Plug` | smart plug |
+| `switch` | `Category::Switch` | switch, relay |
+| `climate` | `Category::Climate` | heating, air conditioning, ventilation |
+| `meter` | `Category::Meter` | electricity or water meter |
+| `display` | `Category::Display` | screen |
+| `watch` | `Category::Watch` | watch, clock |
+| `radio` | `Category::Radio` | radio |
+| `speaker` | `Category::Speaker` | speaker, doorbell |
+| `gateway` | `Category::Gateway` | gateway to other devices |
+| `other` | `Category::Other` | other |
+
+- **Optional**: without it, Kiwibi guesses from the measurements, events and commands. An administrator can also choose it in Kiwibi; the board's own category wins.
+- **An unknown category** blocks nothing: Kiwibi ignores it and accepts the contract. The component reports it in the board's log (`ContractWarnings`).
+- A Kiwibi that does not know categories yet ignores this field.
+
 ### Rules
 
 - **Codes**: lowercase without accents, digits and `_`, a letter first, 40 characters at most. They are only valid for your board: two developers can pick the same one without clashing.
@@ -261,7 +295,7 @@ KIWIBI_CODE="mqtts://…" python lamp.py
 KIWIBI_CODE="mqtts://…" dotnet run
 ```
 
-In these clients, `about` and `confidential` are keyword arguments: `describe_measure("glow", "Glow", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)`; in .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` and `new OrderInfo(…) { About = "…" }`. Beyond 16 KB, they do not send the contract and print a message.
+In these clients, the category is an argument of `describe`: `describe("desk_lamp", "Desk lamp", category=kiwibi.Category.LIGHT)`; in .NET, `Describe(…, category: Category.Light)`. The same constants exist for measurements and events (`kiwibi.Measure.TEMPERATURE`, `Measure.Temperature`). `about` and `confidential` are keyword arguments: `describe_measure("glow", "Glow", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)`; in .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` and `new OrderInfo(…) { About = "…" }`. Beyond 16 KB, they do not send the contract and print a message.
 
 With MicroPython, copy `kiwibi.py` and `lamp.py` to the board, then fill in the Wi-Fi and the connection code at the top of `lamp.py`. Three differences from the other clients:
 
@@ -311,7 +345,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 **Contract**: empty fields may be left out; a bare code in a list refers to the shared vocabulary.
 
 ```json
-{ "contract": 1, "model": "desk_lamp", "name": "Desk lamp", "maker": "Workshop",
+{ "contract": 1, "model": "desk_lamp", "name": "Desk lamp", "maker": "Workshop", "category": "light",
   "measures": [{ "code": "glow", "name": "Glow", "unit": "lm", "decimals": 0, "about": "Light given off by the lamp." },
                { "code": "presence_level", "name": "Presence", "unit": "%", "decimals": 0, "confidential": true }],
   "events":   [{ "code": "knocked", "name": "Lamp knocked over", "alert": true }],

@@ -123,6 +123,7 @@ namespace kiwibi {
         std::string model;   // minuscules, chiffres et « _ » : « desk_lamp »
         std::string name;
         std::string maker;
+        std::string category;   // le rôle principal, pour l'icône : kiwibi::Category::… (Vocabulary.h) ; vide : Kiwibi devine
         std::vector<MeasureInfo> measures;
         std::vector<EventInfo> events;
         // Dans l'ordre d'annonce. Sans description : un ordre du vocabulaire commun.

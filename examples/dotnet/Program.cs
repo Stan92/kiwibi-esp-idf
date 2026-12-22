@@ -25,7 +25,7 @@ Action<IReadOnlyDictionary<string, string>> Setting(string name) => data =>
     _ = device.SetStateAsync(lamp);
 };
 
-device.Describe("desk_lamp", "Lampe de bureau", maker: "Atelier");
+device.Describe("desk_lamp", "Lampe de bureau", maker: "Atelier", category: Category.Light);
 device.DescribeMeasure("glow", "Éclat", unit: "lm", decimals: 0, about: "Lumière émise par la lampe, mesurée par son capteur.");
 device.DescribeEvent("knocked", "Lampe renversée", alert: true);
 device.OnOrder("glow_level", Setting("glow_level"), new("Intensité", Parameter.Number("value", 1, 100, "%")) { Group = "Lumière", Resend = true });
@@ -42,7 +42,7 @@ try
     {
         // « temperature » appartient au vocabulaire commun de Kiwibi : elle n'a pas à être décrite.
         // "temperature" belongs to Kiwibi's shared vocabulary: no need to describe it.
-        await device.MeasureAsync(new Dictionary<string, double> { ["glow"] = 400 + Random.Shared.Next(40), ["temperature"] = 21.5 });
+        await device.MeasureAsync(new Dictionary<string, double> { ["glow"] = 400 + Random.Shared.Next(40), [Measure.Temperature] = 21.5 });
         await Task.Delay(interval, stop.Token);
     }
 }
