@@ -5,7 +5,7 @@ Le même protocole que le composant ESP-IDF, décrit dans le README du dépôt :
 
     pip install paho-mqtt cryptography
 
-    device = kiwibi.Device(code, version="1.0")
+    device = kiwibi.Device(code, version="1.0.0")
     device.describe("desk_lamp", "Lampe de bureau")
     device.on_order("glow_level", set_level, name="Intensité",
                     parameters=[kiwibi.number("value", 1, 100, "%")])
@@ -30,6 +30,7 @@ KEY_LENGTH = 64        # la clé de la carte : le mot de passe MQTT, puis le sec
 RESEND_SECONDS = 60    # sans accusé après ce délai, la mesure est renvoyée
 MAX_WAITING = 60       # envois gardés en mémoire pendant une coupure
 MAX_CONTRACT_BYTES = 16 * 1024
+SDK_VERSION = "0.7.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 MAX_ELEMENTS = 64
 MAX_ELEMENTS_BYTES = 16 * 1024
 ELEMENTS_EVERY = 1.0   # la liste des éléments part au plus une fois par seconde
@@ -139,7 +140,7 @@ def days(code, **more):
 
 
 class Device:
-    def __init__(self, connection_code, version="1.0"):
+    def __init__(self, connection_code, version="1.0.0"):
         """connection_code : le texte donné par Kiwibi à la création de l'appareil. IL CONTIENT UNE
         CLÉ : ne l'écrivez ni dans un journal, ni dans un dépôt."""
         url = urllib.parse.urlsplit(connection_code.strip())
@@ -304,7 +305,7 @@ class Device:
     def _publish_status(self):
         with self._lock:
             state = dict(self._state)
-        status = {"online": True, "version": self._version, "capabilities": list(self._handlers), "state": state}
+        status = {"online": True, "version": self._version, "sdk": SDK_VERSION, "capabilities": list(self._handlers), "state": state}
         if self._contract:
             status["contract"] = 1
         self._publish("status", status, retain=True)

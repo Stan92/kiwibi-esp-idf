@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.6.0
+    version: v0.7.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -61,7 +61,7 @@ void Connecter(const std::string& code)   // une fois le Wi-Fi connecté
     });
 
     // 2. La liaison. false : le code est incorrect.
-    client.Start(code, "1.0");
+    client.Start(code, "1.0.0");
 }
 
 void ChaqueMinute()
@@ -89,7 +89,7 @@ idf.py build flash monitor
 | Fonction | Rôle |
 |---|---|
 | `OnOrder(nom, fonction)` | déclare un ordre. Kiwibi ne propose que les ordres déclarés, dans cet ordre |
-| `Start(code, version)` | se connecte, puis se reconnecte seul après une coupure. `version` est celle de votre programme |
+| `Start(code, version)` | se connecte, puis se reconnecte seul après une coupure. `version` est celle de votre programme, sous la forme `1.2.0` : voir [Les versions](#les-versions-070) |
 | `Stop()` | annonce le départ, puis coupe la liaison. À appeler aussi avant un redémarrage voulu |
 | `IsConnected()` | dit si la carte est reliée en ce moment |
 | `Measure(valeurs)` | envoie des nombres |
@@ -104,6 +104,24 @@ idf.py build flash monitor
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | décrit une sorte d'[élément](#des-objets-derrière-la-carte--les-éléments-050) (une ampoule) et ses ordres |
 | `SetElements(liste)` | annonce la liste des éléments et leur état |
 | `Reply(ordre, résultat)` | répond à un ordre d'élément dont la fonction a rendu `Later()` |
+
+### Les versions (0.7.0)
+
+La carte envoie à Kiwibi deux numéros, montrés sur sa fiche : celui de **votre programme**, donné à `Start`, et celui de **ce composant**, ajouté seul.
+
+Donnez à votre programme une version de la forme `1.2.0` (trois nombres), dans le `CMakeLists.txt` du projet, puis passez-la à `Start` :
+
+```cmake
+set(PROJECT_VER "1.2.0")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+```
+
+```cpp
+#include "esp_app_desc.h"
+kiwibi.Start(code, esp_app_get_description()->version);
+```
+
+Sans `PROJECT_VER`, ESP-IDF prend l'identifiant du dernier commit git (`3628ec0-dirty`). Une version d'une autre forme n'est pas refusée : le composant l'écrit dans le journal de la carte, et Kiwibi la montre telle quelle.
 
 ### Les noms
 
@@ -157,7 +175,7 @@ kiwibi.OnOrder("glow_level", {"Intensité", {kiwibi::Number("value", 1, 100, "%"
 kiwibi.OnOrder("mood", {"Ambiance", {kiwibi::Choose("value", {{"warm", "Chaude"}, {"cold", "Froide"}})}, "Lumière"}, …);
 kiwibi.OnOrder("blink", {"Clignoter", {}, "Lumière", "La lampe va clignoter."}, …);   // sans paramètre : un bouton
 
-kiwibi.Start(code, "1.0");
+kiwibi.Start(code, "1.0.0");
 ```
 
 Tout se déclare avant `Start`. Le contrat est publié à chaque connexion ; Kiwibi ne le relit que s'il a changé.
@@ -326,7 +344,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
-| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

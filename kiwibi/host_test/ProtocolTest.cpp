@@ -69,11 +69,16 @@ int main()
               R"({"id":"p1","type":"person","data":{"score":"66"}})" + std::string("\n\xFF\xD8\xFF\0\n\x01", 7), "photo ecrite");
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
-    Check(WriteStatus("1.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+    Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
-    Check(WriteStatus("1.0", {"blink"}, {}, true) == R"({"online":true,"version":"1.0","capabilities":["blink"],"state":{},"contract":1})",
+    Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
+    Check(IsVersion("1.0.0") && IsVersion("12.34.567"), "versions bien formees");
+    Check(!IsVersion("1.0") && !IsVersion("3628ec0-dirty") && !IsVersion("1.0.0.1") && !IsVersion("1..0") && !IsVersion(".1.0") &&
+              !IsVersion("1.0.") && !IsVersion("v1.0.0") && !IsVersion(""),
+          "versions mal formees");
 
     // Le contrat : ce qui est vide n'est pas ecrit, un ordre sans description n'est qu'un code.
     Contract contract;

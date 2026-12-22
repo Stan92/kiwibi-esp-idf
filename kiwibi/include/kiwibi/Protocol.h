@@ -58,6 +58,12 @@ namespace kiwibi {
     std::string WritePhoto(const std::string& id, int64_t at, const std::string& type, const Fields& data,
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
+    // La version de ce composant, envoyée à Kiwibi avec celle du programme. La même que dans idf_component.yml.
+    constexpr const char* kSdkVersion = "0.7.0";
+
+    // Vrai pour une version de la forme « 1.2.0 » : trois nombres séparés par des points.
+    bool IsVersion(const std::string& text);
+
     // capabilities : les ordres que la carte comprend. described : elle publie aussi son contrat ;
     // sans cette marque, Kiwibi oublie celui d'un programme précédent.
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,

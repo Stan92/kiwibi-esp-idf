@@ -99,6 +99,8 @@ public sealed class KiwibiDevice : IAsyncDisposable
     private const int KeyLength = 64;      // la clé : le mot de passe MQTT, puis le secret
     private const int MaxWaiting = 60;     // envois gardés en mémoire pendant une coupure
     private const int MaxContractBytes = 16 * 1024;
+    /// <summary>Celle du dépôt, envoyée à Kiwibi avec celle du programme. / The repository's, sent along with the program's.</summary>
+    public const string SdkVersion = "0.7.0";
     private static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -121,7 +123,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
 
     /// <param name="connectionCode">Le texte donné par Kiwibi à la création de l'appareil. IL CONTIENT UNE CLÉ : ne l'écrivez ni dans un
     /// journal, ni dans un dépôt. / The text given by Kiwibi when the device is created. IT HOLDS A KEY: never log or commit it.</param>
-    public KiwibiDevice(string connectionCode, string version = "1.0")
+    public KiwibiDevice(string connectionCode, string version = "1.0.0")
     {
         var parts = connectionCode.Trim().Split('#', 2);
         if (!Uri.TryCreate(parts[0], UriKind.Absolute, out var url) || url.Scheme != "mqtts" || url.Port <= 0
@@ -290,7 +292,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
     {
         Dictionary<string, string> state;
         lock (_lock) state = new(_state);
-        return PublishAsync("status", new { online = true, version = _version, capabilities = _handlers.Keys, state, contract = _contract is null ? (int?)null : 1 }, retain: true);
+        return PublishAsync("status", new { online = true, version = _version, sdk = SdkVersion, capabilities = _handlers.Keys, state, contract = _contract is null ? (int?)null : 1 }, retain: true);
     }
 
     private Task PublishContractAsync()

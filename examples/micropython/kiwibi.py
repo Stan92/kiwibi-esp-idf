@@ -5,7 +5,7 @@ messages (AES-256-GCM, que MicroPython ne fournit pas, écrit ici à partir d'AE
 A single file with no dependency: it holds a small MQTT client and the message encryption
 (AES-256-GCM, which MicroPython does not provide, written here on top of plain AES).
 
-    device = kiwibi.Device(code, version="1.0")
+    device = kiwibi.Device(code, version="1.0.0")
     device.describe("desk_lamp", "Lampe de bureau")
     device.on_order("glow_level", set_level, name="Intensité",
                     parameters=[kiwibi.number("value", 1, 100, "%")])
@@ -34,6 +34,7 @@ KEEP_ALIVE = 60
 MAX_WAITING = 20       # envois gardés en mémoire pendant une coupure
 MAX_PACKET = 8192      # un message plus long n'est pas lu
 MAX_CONTRACT_BYTES = 16 * 1024
+SDK_VERSION = "0.7.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 
 
 # --- Le vocabulaire de Kiwibi / Kiwibi's vocabulary: kiwibi.Category.WATCH rather than "watch" ---
@@ -212,7 +213,7 @@ def _packet(kind, body):
 
 
 class Device:
-    def __init__(self, connection_code, version="1.0", authority=None, server_name=None):
+    def __init__(self, connection_code, version="1.0.0", authority=None, server_name=None):
         """connection_code : le texte donné par Kiwibi à la création de l'appareil. IL CONTIENT UNE
         CLÉ : ne l'écrivez ni dans un journal, ni dans un dépôt.
         authority : le certificat racine du serveur (DER), nécessaire quand le code n'en contient
@@ -399,7 +400,7 @@ class Device:
         self._socket.write(_packet(0x33 if retain else 0x32, body))
 
     def _publish_status(self):
-        status = {"online": True, "version": self._version, "capabilities": self._order, "state": self._state}
+        status = {"online": True, "version": self._version, "sdk": SDK_VERSION, "capabilities": self._order, "state": self._state}
         if self._contract:
             status["contract"] = 1
         self._publish("status", status, retain=True)

@@ -42,7 +42,7 @@ if network:
         pass
 
 lamp = {"glow_level": "50", "mood": "warm"}
-device = kiwibi.Device(CODE, version="1.0", authority=AUTHORITY)
+device = kiwibi.Device(CODE, version="1.0.0", authority=AUTHORITY)
 
 
 def setting(name):
