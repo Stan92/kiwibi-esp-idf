@@ -82,6 +82,11 @@ namespace kiwibi {
         // Le rôle principal de la carte, pour son icône dans Kiwibi : kiwibi::Category::Watch (Vocabulary.h).
         // Une seule, même pour une carte qui fait plusieurs choses. Sans cet appel, Kiwibi la devine.
         void SetCategory(const std::string& category);
+        // La langue des textes de la carte : « fr » (par défaut), « en »… Deux lettres minuscules.
+        void SetLanguage(const std::string& language);
+        // Leurs traductions dans une autre langue (voir Contract.h, kiwibi::Key). Peut être appelée
+        // plusieurs fois pour une même langue : les textes s'ajoutent.
+        void Translate(const std::string& language, Texts texts);
         // Un ordre avec sa description : Kiwibi n'a pas besoin de le connaître d'avance.
         void OnOrder(const std::string& type, OrderInfo info, OrderHandler handler);
         // Une mesure ou un événement qui n'est pas dans le vocabulaire commun de Kiwibi.

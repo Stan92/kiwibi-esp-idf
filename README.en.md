@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.7.0
+    version: v0.8.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -101,6 +101,7 @@ idf.py build flash monitor
 | `SetState(values)` | publishes the state of actuators and settings. Sends nothing if nothing changed |
 | `Describe(model, name, maker)` | publishes the board's [contract](#describing-your-board-the-contract) |
 | `SetCategory(category)` | gives the board's main role, for its [icon](#category-060) |
+| `SetLanguage(language)`, `Translate(language, texts)` | the language of the board's texts, and their [translations](#languages-080) |
 | `OnOrder(name, description, function)` | declares a command and describes it to Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
@@ -285,6 +286,37 @@ kiwibi.SetCategory(kiwibi::Category::Watch);
 - **An unknown category** blocks nothing: Kiwibi ignores it and accepts the contract. The component reports it in the board's log (`ContractWarnings`).
 - A Kiwibi that does not know categories yet ignores this field.
 
+### Languages (0.8.0)
+
+Everyone sees Kiwibi in their own language (French or English). The board's texts too, if it translates them: names, parameters, choices, warnings, groups, element kinds and descriptions.
+
+```cpp
+namespace Key = kiwibi::Key;
+kiwibi.SetLanguage("fr");   // the language of the texts written above; French if nothing is said
+kiwibi.Translate("en", {{Key::Name(), "Desk lamp"},
+                        {Key::Signal("glow"), "Glow"},
+                        {Key::About("glow"), "Light given out, measured by the lamp's sensor."},
+                        {Key::Group("Lumière"), "Light"},
+                        {Key::Order("mood"), "Mood"},
+                        {Key::Choice("mood", "value", "warm"), "Warm"}});
+```
+
+| Key | The text |
+|---|---|
+| `Key::Name()` | the model's name (`Describe`) |
+| `Key::Signal(code)`, `Key::About(code)` | a measurement's or event's name, its description |
+| `Key::Order(code)`, `Key::OrderAbout(code)`, `Key::Warning(code)` | a command's name, its description, its warning |
+| `Key::Parameter(command, parameter)`, `Key::Choice(command, parameter, choice)` | a parameter's or a choice's name |
+| `Key::Group(name)` | a group of commands, by its name in the board's language |
+| `Key::Kind(kind)`, `Key::Order("light.on")` | an element kind, one of its commands |
+
+- **Optional**: what is not translated stays in the board's language.
+- **The shared vocabulary is already translated** by Kiwibi: `temperature`, `reboot`… need nothing.
+- A key that names no text, or a translation into the board's own language, is ignored without refusing the contract; the component reports it in the log (`ContractWarnings`).
+- A translated description follows the same rule as the others (120 characters, no address or tag). If one of them changes, the consent given to the assistant lapses, as for the original description.
+- Translations count towards the contract's 16 KB.
+- An older Kiwibi ignores these two fields.
+
 ### Rules
 
 - **Codes**: lowercase without accents, digits and `_`, a letter first, 40 characters at most. They are only valid for your board: two developers can pick the same one without clashing.
@@ -292,7 +324,7 @@ kiwibi.SetCategory(kiwibi::Category::Watch);
 - **Limits**: 16 KB for the contract, 64 measurements and events, 64 commands, 10 parameters per command, names of 60 characters on one line, units of 12 characters.
 - **An incorrect contract is rejected as a whole**, and Kiwibi keeps the previous one. So check codes and limits. Beyond 16 KB, the component does not send it and says so in the board's log.
 - **A program without `Describe`** publishes no contract: Kiwibi then forgets the one of a previous program.
-- Names are shown as they are, in the language you choose.
+- Names are shown as they are, in the board's language, unless they are [translated](#languages-080).
 
 ### In another language
 
@@ -313,7 +345,7 @@ KIWIBI_CODE="mqtts://…" python lamp.py
 KIWIBI_CODE="mqtts://…" dotnet run
 ```
 
-In these clients, the category is an argument of `describe`: `describe("desk_lamp", "Desk lamp", category=kiwibi.Category.LIGHT)`; in .NET, `Describe(…, category: Category.Light)`. The same constants exist for measurements and events (`kiwibi.Measure.TEMPERATURE`, `Measure.Temperature`). `about` and `confidential` are keyword arguments: `describe_measure("glow", "Glow", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)`; in .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` and `new OrderInfo(…) { About = "…" }`. Beyond 16 KB, they do not send the contract and print a message.
+In these clients, the category is an argument of `describe`: `describe("desk_lamp", "Desk lamp", category=kiwibi.Category.LIGHT)`; in .NET, `Describe(…, category: Category.Light)`. The same constants exist for measurements and events (`kiwibi.Measure.TEMPERATURE`, `Measure.Temperature`). `about` and `confidential` are keyword arguments: `describe_measure("glow", "Glow", about="…", confidential=True)`, `number("value", 1, 9, confidential=True)`; in .NET, `DescribeMeasure(…, about: "…", confidential: true)`, `Parameter.Number(…) with { Confidential = true }` and `new OrderInfo(…) { About = "…" }`. The language is also an argument of `describe` (`language="en"`); translations go through `translate("en", {kiwibi.Key.signal("glow"): "Glow"})`, in .NET `Translate("en", new Dictionary<string, string> { [Key.Signal("glow")] = "Glow" })`. Beyond 16 KB, they do not send the contract and print a message.
 
 With MicroPython, copy `kiwibi.py` and `lamp.py` to the board, then fill in the Wi-Fi and the connection code at the top of `lamp.py`. Three differences from the other clients:
 
@@ -346,7 +378,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
-| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["switch"],"state":{"switch":"on"}}` |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

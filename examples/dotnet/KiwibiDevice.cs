@@ -19,6 +19,25 @@ namespace Kiwibi;
 /// <summary>À lever dans la fonction d'un ordre : la raison est montrée à l'utilisateur. / Throw it from a command handler: the reason is shown to the user.</summary>
 public sealed class RefusedException(string reason) : Exception(reason);
 
+/// <summary>
+/// Les clés des textes à traduire (<see cref="KiwibiDevice.Translate"/>). Kiwibi laisse de côté une clé qui ne désigne aucun texte.
+/// / The keys of the texts to translate. Kiwibi ignores a key that names no text.
+/// </summary>
+public static class Key
+{
+    public const string Name = "name";
+    public static string Signal(string code) => $"signal:{code}";
+    public static string About(string code) => $"about:signal:{code}";
+    /// <summary>« light.on » pour l'ordre d'un élément. / "light.on" for an element's command.</summary>
+    public static string Order(string code) => $"order:{code}";
+    public static string OrderAbout(string code) => $"about:order:{code}";
+    public static string Warning(string order) => $"warning:{order}";
+    public static string Parameter(string order, string parameter) => $"parameter:{order}:{parameter}";
+    public static string Choice(string order, string parameter, string choice) => $"choice:{order}:{parameter}:{choice}";
+    public static string Group(string name) => $"group:{name}";
+    public static string Kind(string kind) => $"kind:{kind}";
+}
+
 /// <summary>Le rôle principal de la carte, pour son icône : une seule par carte. / The board's main role, for its icon: one per board.</summary>
 public static class Category
 {
@@ -100,7 +119,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
     private const int MaxWaiting = 60;     // envois gardés en mémoire pendant une coupure
     private const int MaxContractBytes = 16 * 1024;
     /// <summary>Celle du dépôt, envoyée à Kiwibi avec celle du programme. / The repository's, sent along with the program's.</summary>
-    public const string SdkVersion = "0.7.0";
+    public const string SdkVersion = "0.8.0";
     private static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -117,6 +136,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
     private readonly Dictionary<string, object> _executed = [];
     private readonly CancellationTokenSource _stop = new();
     private object? _contract;
+    private readonly Dictionary<string, Dictionary<string, string>> _texts = [];
     private Task? _loop;
 
     private sealed record Waiting(string Kind, object Message) { public DateTimeOffset SentAt { get; set; } }
@@ -162,11 +182,19 @@ public sealed class KiwibiDevice : IAsyncDisposable
 
     /// <summary>Le modèle de la carte. C'est cet appel qui fait publier le contrat. / The board's model. This call is what makes the contract published.</summary>
     /// <param name="category">Son rôle principal, pour l'icône (<see cref="Category"/>) ; sans, Kiwibi le devine. / Its main role, for the icon; without it, Kiwibi guesses.</param>
-    public void Describe(string model, string name, string? maker = null, string? category = null)
+    /// <param name="language">La langue de ses textes, « fr » par défaut. / The language of its texts, "fr" by default.</param>
+    public void Describe(string model, string name, string? maker = null, string? category = null, string? language = null)
     {
         if (category is not null && !Category.Known.Contains(category))
             Console.Error.WriteLine($"kiwibi : catégorie « {category} » inconnue de cette version, Kiwibi l'ignorera s'il ne la connaît pas non plus");
-        _contract = new { contract = 1, model, name, maker, category };
+        _contract = new { contract = 1, model, name, maker, category, language };
+    }
+
+    /// <summary>Ses textes dans une autre langue (« en »), sous les clés de <see cref="Key"/>. / Its texts in another language, under <see cref="Key"/>'s keys.</summary>
+    public void Translate(string language, IReadOnlyDictionary<string, string> texts)
+    {
+        if (!_texts.TryGetValue(language, out var kept)) _texts[language] = kept = [];
+        foreach (var (key, text) in texts) kept[key] = text;
     }
 
     /// <param name="about">Une phrase de 120 caractères au plus, sans adresse web ni balise. / One sentence, 120 characters at most, with no web address or tag.</param>
@@ -306,6 +334,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
             code = order.Key, name = info.Name, group = info.Group, warning = info.Warning, lifetime = info.Lifetime,
             resend = info.Resend ? true : (bool?)null, about = info.About, parameters = info.Parameters,
         }), Json);
+        if (_texts.Count > 0) contract["texts"] = JsonSerializer.SerializeToNode(_texts, Json);
         var size = Encoding.UTF8.GetByteCount(contract.ToJsonString(Json));
         if (size > MaxContractBytes)
         {

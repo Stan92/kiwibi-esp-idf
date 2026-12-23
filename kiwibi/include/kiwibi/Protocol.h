@@ -59,7 +59,7 @@ namespace kiwibi {
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
     // La version de ce composant, envoyée à Kiwibi avec celle du programme. La même que dans idf_component.yml.
-    constexpr const char* kSdkVersion = "0.7.0";
+    constexpr const char* kSdkVersion = "0.8.0";
 
     // Vrai pour une version de la forme « 1.2.0 » : trois nombres séparés par des points.
     bool IsVersion(const std::string& text);

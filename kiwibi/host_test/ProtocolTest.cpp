@@ -70,10 +70,10 @@ int main()
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+              R"({"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
     Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.7.0","capabilities":["blink"],"state":{},"contract":1})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
     Check(IsVersion("1.0.0") && IsVersion("12.34.567"), "versions bien formees");
     Check(!IsVersion("1.0") && !IsVersion("3628ec0-dirty") && !IsVersion("1.0.0.1") && !IsVersion("1..0") && !IsVersion(".1.0") &&
@@ -126,6 +126,27 @@ int main()
               R"({"code":"value","kind":"number","min":1,"max":9,"confidential":true}]}]})",
           "contrat avec descriptions");
     Check(ContractWarnings(told, toldText).empty(), "rien a signaler");
+
+    // Les traductions : la langue apres la categorie, les textes a la fin ; la derniere traduction d'une cle l'emporte.
+    Contract spoken = told;
+    spoken.language = "fr";
+    spoken.texts.push_back({"en", {{Key::Name(), "Room"}, {Key::Signal("warmth"), "Warmth"}, {Key::About("warmth"), "Chip temperature."},
+                                   {Key::Order("tone"), "Tone"}, {Key::OrderAbout("tone"), "High or low."}, {Key::Signal("warmth"), "Heat"}}});
+    const std::string spokenText = WriteContract(spoken);
+    Check(spokenText.find(R"("name":"Piece","language":"fr","measures")") != std::string::npos, "langue ecrite");
+    Check(spokenText.find(R"("texts":{"en":{"name":"Room","about:signal:warmth":"Chip temperature.","order:tone":"Tone",)"
+                          R"("about:order:tone":"High or low.","signal:warmth":"Heat"}}})") != std::string::npos,
+          "traductions ecrites");
+    Check(ContractWarnings(spoken, spokenText).empty(), "traductions : rien a signaler");
+    Check(Key::Choice("mood", "value", "warm") == "choice:mood:value:warm" && Key::Parameter("light.color", "value") == "parameter:light.color:value" &&
+              Key::Group("Radio") == "group:Radio" && Key::Kind("light") == "kind:light" && Key::Warning("alarm") == "warning:alarm",
+          "cles des textes");
+    Contract wrong = spoken;
+    wrong.language = "EN";
+    wrong.texts = {{"en", {{Key::Signal("missing"), "Missing"}, {Key::About("warmth"), "See https://example.com"}}}, {"fr", {{Key::Name(), "Piece"}}}};
+    Check(ContractWarnings(wrong, WriteContract(wrong)).size() == 3, "langue mal ecrite, cle inconnue et description ecartee signalees");
+    wrong.language = "";
+    Check(ContractWarnings(wrong, WriteContract(wrong)).size() == 3, "traductions dans la langue de la carte signalees");
 
     // La categorie : ecrite apres le fabricant ; une inconnue est signalee, pas refusee.
     Contract watch;

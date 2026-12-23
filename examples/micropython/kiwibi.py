@@ -34,11 +34,26 @@ KEEP_ALIVE = 60
 MAX_WAITING = 20       # envois gardés en mémoire pendant une coupure
 MAX_PACKET = 8192      # un message plus long n'est pas lu
 MAX_CONTRACT_BYTES = 16 * 1024
-SDK_VERSION = "0.7.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
+SDK_VERSION = "0.8.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 
 
 # --- Le vocabulaire de Kiwibi / Kiwibi's vocabulary: kiwibi.Category.WATCH rather than "watch" ---
 # Ce ne sont que des textes / These are plain strings: a code added to Kiwibi later is written out in full.
+
+class Key:
+    """Les clés des textes à traduire (translate). Kiwibi laisse de côté une clé qui ne désigne aucun texte.
+    The keys of the texts to translate. Kiwibi ignores a key that names no text."""
+    NAME = "name"   # le nom du modèle / the model's name
+    signal = staticmethod(lambda code: "signal:" + code)            # mesure ou événement / measure or event
+    about = staticmethod(lambda code: "about:signal:" + code)
+    order = staticmethod(lambda code: "order:" + code)              # « light.on » pour un élément / for an element
+    order_about = staticmethod(lambda code: "about:order:" + code)
+    warning = staticmethod(lambda order: "warning:" + order)
+    parameter = staticmethod(lambda order, parameter: "parameter:%s:%s" % (order, parameter))
+    choice = staticmethod(lambda order, parameter, choice: "choice:%s:%s:%s" % (order, parameter, choice))
+    group = staticmethod(lambda name: "group:" + name)
+    kind = staticmethod(lambda kind: "kind:" + kind)
+
 
 class Category:
     """Le rôle principal de la carte, pour son icône. / The board's main role, for its icon (describe(..., category=))."""
@@ -252,6 +267,7 @@ class Device:
         self._handlers = {}      # ordre -> (fonction, description ou None)
         self._order = []         # les ordres, dans l'ordre d'annonce
         self._contract = None
+        self._texts = {}
         self._measures, self._events = [], []
         self._state = {}
         self._waiting = {}       # id -> [adresse, message, heure d'envoi]
@@ -267,13 +283,19 @@ class Device:
 
     # --- Avant start : ce que la carte sait faire / Before start: what the board can do ---
 
-    def describe(self, model, name, maker=None, category=None):
+    def describe(self, model, name, maker=None, category=None, language=None):
         """Le modèle de la carte. C'est cet appel qui fait publier le contrat.
         The board's model. This call is what makes the contract published.
         category : rôle principal, pour l'icône / main role, for the icon (Category.WATCH)."""
         if category and category not in CATEGORIES:
             print("kiwibi : categorie « %s » inconnue de cette version, Kiwibi l'ignorera s'il ne la connait pas non plus" % category)
-        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker, "category": category}
+        self._contract = {"contract": 1, "model": model, "name": name, "maker": maker, "category": category, "language": language}
+
+    def translate(self, language, texts):
+        """Les textes de la carte dans une autre langue (« en ») : {Key.signal("glow"): "Glow", ...}.
+        language de describe : celle des textes eux-mêmes, le français par défaut.
+        The board's texts in another language; describe's language is that of the texts themselves (French by default)."""
+        self._texts.setdefault(language, {}).update(texts)
 
     def describe_measure(self, code, name, unit=None, decimals=1, about=None, confidential=False):
         """about : une phrase de 120 caractères au plus, sans adresse web ni balise.
@@ -413,6 +435,8 @@ class Device:
         contract["measures"] = [clean(measure) for measure in self._measures]
         contract["events"] = [clean(event) for event in self._events]
         contract["orders"] = [clean(self._handlers[code][1]) if self._handlers[code][1] else code for code in self._order]
+        if self._texts:
+            contract["texts"] = self._texts
         size = len(json.dumps(contract).encode())
         if size > MAX_CONTRACT_BYTES:   # il serait refusé en entier / it would be refused as a whole
             print("kiwibi : contrat de %d octets, Kiwibi le refusera (16 Ko au plus)" % size)
