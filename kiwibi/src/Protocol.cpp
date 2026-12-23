@@ -405,6 +405,7 @@ namespace kiwibi {
         cJSON_AddStringToObject(json.get(), "name", contract.name.c_str());
         AddText(json.get(), "maker", contract.maker);
         AddText(json.get(), "category", contract.category);
+        AddText(json.get(), "language", contract.language);
 
         cJSON* measures = cJSON_AddArrayToObject(json.get(), "measures");
         for (const MeasureInfo& measure : contract.measures)
@@ -462,8 +463,120 @@ namespace kiwibi {
                 }
             }
         }
+
+        if (!contract.texts.empty())
+        {
+            cJSON* texts = cJSON_AddObjectToObject(json.get(), "texts");
+            for (const auto& [language, list] : contract.texts)
+            {
+                cJSON* one = cJSON_GetObjectItemCaseSensitive(texts, language.c_str());
+                if (one == nullptr)
+                {
+                    one = cJSON_AddObjectToObject(texts, language.c_str());
+                }
+                for (const auto& [key, text] : list)
+                {
+                    // La dernière traduction d'une clé l'emporte.
+                    cJSON_DeleteItemFromObjectCaseSensitive(one, key.c_str());
+                    cJSON_AddStringToObject(one, key.c_str(), text.c_str());
+                }
+            }
+        }
         return Write(json);
     }
+
+    namespace Key {
+        std::string Name() { return "name"; }
+        std::string Signal(const std::string& code) { return "signal:" + code; }
+        std::string About(const std::string& code) { return "about:signal:" + code; }
+        std::string Order(const std::string& code) { return "order:" + code; }
+        std::string OrderAbout(const std::string& code) { return "about:order:" + code; }
+        std::string Warning(const std::string& order) { return "warning:" + order; }
+        std::string Parameter(const std::string& order, const std::string& parameter) { return "parameter:" + order + ":" + parameter; }
+        std::string Choice(const std::string& order, const std::string& parameter, const std::string& choice)
+        {
+            return "choice:" + order + ":" + parameter + ":" + choice;
+        }
+        std::string Group(const std::string& name) { return "group:" + name; }
+        std::string Kind(const std::string& kind) { return "kind:" + kind; }
+    } // namespace Key
+
+    namespace {
+
+        void AddOrderKeys(std::vector<std::string>& keys, const std::string& code, const OrderInfo& info)
+        {
+            keys.push_back(Key::Order(code));
+            if (!info.about.empty())
+            {
+                keys.push_back(Key::OrderAbout(code));
+            }
+            if (!info.warning.empty())
+            {
+                keys.push_back(Key::Warning(code));
+            }
+            if (!info.group.empty())
+            {
+                keys.push_back(Key::Group(info.group));
+            }
+            for (const Parameter& parameter : info.parameters)
+            {
+                keys.push_back(Key::Parameter(code, parameter.code));
+                for (const Choice& choice : parameter.choices)
+                {
+                    keys.push_back(Key::Choice(code, parameter.code, choice.code));
+                }
+            }
+        }
+
+        // Les clés que Kiwibi gardera : celles des textes que le contrat décrit.
+        std::vector<std::string> TextKeys(const Contract& contract)
+        {
+            std::vector<std::string> keys{Key::Name()};
+            for (const MeasureInfo& measure : contract.measures)
+            {
+                keys.push_back(Key::Signal(measure.code));
+                if (!measure.about.empty())
+                {
+                    keys.push_back(Key::About(measure.code));
+                }
+            }
+            for (const EventInfo& event : contract.events)
+            {
+                keys.push_back(Key::Signal(event.code));
+                if (!event.about.empty())
+                {
+                    keys.push_back(Key::About(event.code));
+                }
+            }
+            for (const auto& [code, info] : contract.orders)
+            {
+                if (info)
+                {
+                    AddOrderKeys(keys, code, *info);
+                }
+            }
+            for (const ElementKindInfo& kind : contract.kinds)
+            {
+                keys.push_back(Key::Kind(kind.kind));
+                if (!kind.group.empty())
+                {
+                    keys.push_back(Key::Group(kind.group));
+                }
+                for (const auto& [code, info] : kind.orders)
+                {
+                    AddOrderKeys(keys, kind.kind + "." + code, info);
+                }
+            }
+            return keys;
+        }
+
+        bool IsLanguage(const std::string& code)
+        {
+            return code.size() == 2 && std::islower(static_cast<unsigned char>(code[0])) != 0 &&
+                   std::islower(static_cast<unsigned char>(code[1])) != 0;
+        }
+
+    } // namespace
 
     namespace {
 
@@ -623,6 +736,31 @@ namespace kiwibi {
             for (const auto& [code, info] : kind.orders)
             {
                 check(kind.kind + "." + code, info.about);
+            }
+        }
+        if (!contract.language.empty() && !IsLanguage(contract.language))
+        {
+            warnings.push_back("langue « " + contract.language + " » : deux lettres minuscules (« en »), Kiwibi lira du francais");
+        }
+        const std::vector<std::string> keys = TextKeys(contract);
+        const std::string own = contract.language.empty() ? "fr" : contract.language;
+        for (const auto& [language, list] : contract.texts)
+        {
+            if (!IsLanguage(language) || language == own)
+            {
+                warnings.push_back("traductions « " + language + " » ecartees : une autre langue que celle de la carte, en deux lettres");
+                continue;
+            }
+            for (const auto& [key, text] : list)
+            {
+                if (std::find(keys.begin(), keys.end(), key) == keys.end())
+                {
+                    warnings.push_back("traduction « " + language + " » de « " + key + " » ecartee : aucun texte de ce nom");
+                }
+                else if (key.rfind("about:", 0) == 0 && !IsGoodAbout(text))
+                {
+                    warnings.push_back("traduction « " + language + " » de « " + key + " » ecartee : une ligne de 120 caracteres, sans adresse ni balise");
+                }
             }
         }
         if (written.size() > kMaxContractBytes)

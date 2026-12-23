@@ -31,7 +31,16 @@ device.DescribeEvent("knocked", "Lampe renversée", alert: true);
 device.OnOrder("glow_level", Setting("glow_level"), new("Intensité", Parameter.Number("value", 1, 100, "%")) { Group = "Lumière", Resend = true });
 device.OnOrder("mood", Setting("mood"), new("Ambiance", Parameter.Choose("value", new("warm", "Chaude"), new("cold", "Froide"))) { Group = "Lumière" });
 device.OnOrder("blink", _ => Console.WriteLine("la lampe clignote / the lamp blinks"), new("Clignoter") { Group = "Lumière", Warning = "La lampe va clignoter.", About = "Trois éclats brefs, pour retrouver la lampe." });
-await device.SetStateAsync(lamp);
+await device.SetStateAsync(lamp);// Ses textes en anglais : chaque personne les voit dans sa langue. / Its texts in English: everyone sees them in their language.
+device.Translate("en", new Dictionary<string, string>
+{
+    [Key.Name] = "Desk lamp", [Key.Signal("glow")] = "Glow", [Key.About("glow")] = "Light given out by the lamp, measured by its sensor.",
+    [Key.Signal("knocked")] = "Lamp knocked over", [Key.Group("Lumière")] = "Light", [Key.Order("glow_level")] = "Brightness",
+    [Key.Order("mood")] = "Mood", [Key.Choice("mood", "value", "warm")] = "Warm", [Key.Choice("mood", "value", "cold")] = "Cold",
+    [Key.Order("blink")] = "Blink", [Key.Warning("blink")] = "The lamp will blink.",
+    [Key.OrderAbout("blink")] = "Three short flashes, to find the lamp.",
+});
+
 await device.StartAsync();
 
 using var stop = new CancellationTokenSource();

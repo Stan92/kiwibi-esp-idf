@@ -42,6 +42,15 @@ device.on_order("mood", setting("mood"), name="Ambiance", group="Lumière",
                 parameters=[kiwibi.choose("value", {"warm": "Chaude", "cold": "Froide"})])
 device.on_order("blink", blink, name="Clignoter", group="Lumière", warning="La lampe va clignoter.",
                 about="Trois éclats brefs, pour retrouver la lampe.")
+# Ses textes en anglais : chaque personne les voit dans sa langue. / Its texts in English: everyone sees them in their language.
+K = kiwibi.Key
+device.translate("en", {
+    K.NAME: "Desk lamp", K.signal("glow"): "Glow", K.about("glow"): "Light given out by the lamp, measured by its sensor.",
+    K.signal("knocked"): "Lamp knocked over", K.group("Lumière"): "Light", K.order("glow_level"): "Brightness",
+    K.order("mood"): "Mood", K.choice("mood", "value", "warm"): "Warm", K.choice("mood", "value", "cold"): "Cold",
+    K.order("blink"): "Blink", K.warning("blink"): "The lamp will blink.",
+    K.order_about("blink"): "Three short flashes, to find the lamp.",
+})
 device.set_state(lamp)
 device.start()
 

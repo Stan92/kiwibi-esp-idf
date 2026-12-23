@@ -458,6 +458,20 @@ namespace kiwibi {
 
     void Client::SetCategory(const std::string& category) { state_->contract.category = category; }
 
+    void Client::SetLanguage(const std::string& language) { state_->contract.language = language; }
+
+    void Client::Translate(const std::string& language, Texts texts)
+    {
+        auto& all = state_->contract.texts;
+        auto found = std::find_if(all.begin(), all.end(), [&](const auto& l) { return l.first == language; });
+        if (found == all.end())
+        {
+            all.emplace_back(language, std::move(texts));
+            return;
+        }
+        found->second.insert(found->second.end(), std::make_move_iterator(texts.begin()), std::make_move_iterator(texts.end()));
+    }
+
     void Client::DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group)
     {
         state_->contract.kinds.push_back({kind, name, group, {}});

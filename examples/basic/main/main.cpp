@@ -54,6 +54,14 @@ static void DeclareOrders()
     // Une mesure propre à cette carte. « temperature », elle, appartient au vocabulaire commun de Kiwibi.
     // A measurement of this board's own. "temperature" belongs to Kiwibi's shared vocabulary.
     client.DescribeMeasure({"free_memory", "Free memory", "kB", 0, "Heap still free on the board."});
+
+    // Ses textes sont en anglais ; leur traduction en français. Chaque personne les voit dans sa langue.
+    // Its texts are in English; their French translation. Everyone sees them in their own language.
+    namespace Key = kiwibi::Key;
+    client.SetLanguage("en");
+    client.Translate("fr", {{Key::Name(), "Lampe d'exemple"}, {Key::Group("Light"), "Lumière"}, {Key::Order("lamp"), "Lampe"},
+                            {Key::Order("lamp_level"), "Intensité"}, {Key::Signal("free_memory"), "Mémoire libre"},
+                            {Key::About("free_memory"), "Mémoire de travail encore libre sur la carte."}});
 }
 
 extern "C" void app_main()

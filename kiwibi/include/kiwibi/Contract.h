@@ -17,6 +17,13 @@
 // « confidential » garde une donnée hors des services d'IA (assistant, bulletin, applications reliées),
 // sauf si un administrateur l'ouvre.
 //
+// Les textes s'écrivent dans une langue (SetLanguage, le français par défaut) et peuvent être
+// traduits dans les autres langues de Kiwibi (Translate) : chaque personne les voit dans la sienne.
+// Une clé de kiwibi::Key désigne chaque texte ; ce qui n'est pas traduit reste dans la langue de la carte.
+//
+//     kiwibi.Translate("en", {{kiwibi::Key::Signal("glow"), "Glow"},
+//                             {kiwibi::Key::About("glow"), "Light given out, measured by the lamp's sensor."}});
+//
 // Ce qui appartient au vocabulaire commun de Kiwibi (« temperature », « reboot »…) n'a pas
 // à être décrit : son sens est le même pour toutes les cartes.
 //
@@ -118,6 +125,23 @@ namespace kiwibi {
         std::vector<std::pair<std::string, OrderInfo>> orders{};
     };
 
+    // Les textes d'une langue : une clé (kiwibi::Key) et sa traduction.
+    using Texts = std::vector<std::pair<std::string, std::string>>;
+
+    // Les clés des textes à traduire. Kiwibi laisse de côté une clé qui ne désigne aucun texte.
+    namespace Key {
+        std::string Name();                                  // le nom du modèle (Describe)
+        std::string Signal(const std::string& code);         // le nom d'une mesure ou d'un événement
+        std::string About(const std::string& code);          // sa description
+        std::string Order(const std::string& code);          // le nom d'un ordre ; « light.on » pour celui d'une sorte d'éléments
+        std::string OrderAbout(const std::string& code);     // sa description
+        std::string Warning(const std::string& order);       // son avertissement
+        std::string Parameter(const std::string& order, const std::string& parameter);
+        std::string Choice(const std::string& order, const std::string& parameter, const std::string& choice);
+        std::string Group(const std::string& name);          // un groupe d'ordres, d'après son nom : « Radio »
+        std::string Kind(const std::string& kind);           // le nom d'une sorte d'éléments
+    } // namespace Key
+
     struct Contract
     {
         std::string model;   // minuscules, chiffres et « _ » : « desk_lamp »
@@ -129,6 +153,8 @@ namespace kiwibi {
         // Dans l'ordre d'annonce. Sans description : un ordre du vocabulaire commun.
         std::vector<std::pair<std::string, std::optional<OrderInfo>>> orders;
         std::vector<ElementKindInfo> kinds;
+        std::string language;   // la langue des textes ci-dessus : « fr », « en »… ; vide : le français
+        std::vector<std::pair<std::string, Texts>> texts;   // par langue, leurs traductions
     };
 
     // Limites de Kiwibi : 16 Ko, 64 mesures et événements, 64 ordres, 10 paramètres par ordre,
