@@ -59,15 +59,23 @@ namespace kiwibi {
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
     // La version de ce composant, envoyée à Kiwibi avec celle du programme. La même que dans idf_component.yml.
-    constexpr const char* kSdkVersion = "0.8.0";
+    constexpr const char* kSdkVersion = "0.9.0";
 
     // Vrai pour une version de la forme « 1.2.0 » : trois nombres séparés par des points.
     bool IsVersion(const std::string& text);
 
     // capabilities : les ordres que la carte comprend. described : elle publie aussi son contrat ;
     // sans cette marque, Kiwibi oublie celui d'un programme précédent.
+    // La santé de la carte, jointe à son état. Ce qui n'est pas su n'est pas envoyé.
+    struct Health
+    {
+        std::optional<int> wifi;            // signal Wi-Fi, en dBm
+        std::optional<int64_t> uptime;      // secondes depuis le démarrage
+        std::optional<int64_t> lowestHeap;  // mémoire libre la plus basse depuis le démarrage, en octets
+    };
+
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
-                            bool described = false);
+                            bool described = false, const Health& health = {});
 
     // Un objet derrière la carte (une ampoule), tel qu'elle l'annonce à Kiwibi.
     struct Element

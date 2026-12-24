@@ -70,11 +70,17 @@ int main()
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
     Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["blink"],"state":{},"contract":1})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
+    Check(WriteStatus("1.0.0", {}, {}, false, {-61, 3600, 51200}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
+          "etat avec la sante");
+    Check(WriteStatus("1.0.0", {}, {}, false, {std::nullopt, 12, std::nullopt}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":[],"state":{},"health":{"uptime":12}})",
+          "sante sans Wi-Fi");
     Check(IsVersion("1.0.0") && IsVersion("12.34.567"), "versions bien formees");
     Check(!IsVersion("1.0") && !IsVersion("3628ec0-dirty") && !IsVersion("1.0.0.1") && !IsVersion("1..0") && !IsVersion(".1.0") &&
               !IsVersion("1.0.") && !IsVersion("v1.0.0") && !IsVersion(""),

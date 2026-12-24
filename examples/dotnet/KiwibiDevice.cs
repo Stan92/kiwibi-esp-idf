@@ -119,7 +119,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
     private const int MaxWaiting = 60;     // envois gardés en mémoire pendant une coupure
     private const int MaxContractBytes = 16 * 1024;
     /// <summary>Celle du dépôt, envoyée à Kiwibi avec celle du programme. / The repository's, sent along with the program's.</summary>
-    public const string SdkVersion = "0.8.0";
+    public const string SdkVersion = "0.9.0";
     private static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 

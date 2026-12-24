@@ -59,6 +59,20 @@ namespace kiwibi {
         inline constexpr const char* WindowOpen = "window_open";
         inline constexpr const char* AirPoor = "air_poor";
         inline constexpr const char* GasAlarm = "gas_alarm";
+        // Envoyé seul par le composant, une fois par démarrage : donnée « reason » (voir Reason).
+        inline constexpr const char* Restarted = "restarted";
+    }
+
+    // Les raisons d'un redémarrage, dans la donnée « reason » de l'événement « restarted ».
+    namespace Reason {
+        inline constexpr const char* PowerOn = "power_on";       // mise sous tension
+        inline constexpr const char* Software = "software";      // redémarrage voulu par le programme
+        inline constexpr const char* Crash = "crash";            // plantage
+        inline constexpr const char* Watchdog = "watchdog";      // programme bloqué, relancé par le chien de garde
+        inline constexpr const char* Brownout = "brownout";      // tension trop basse
+        inline constexpr const char* Sleep = "sleep";            // réveil d'un sommeil profond
+        inline constexpr const char* Button = "button";          // bouton de remise à zéro
+        inline constexpr const char* Unknown = "unknown";
     }
 
     // Vrai si Kiwibi connaît cette catégorie (dans cette version du composant).

@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.8.0
+    version: v0.9.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -353,6 +353,14 @@ With MicroPython, copy `kiwibi.py` and `lamp.py` to the board, then fill in the 
 - **The server's certificate must be provided** (`authority=`, in DER format) when the connection code holds none: MicroPython knows no certificate authority. Without it, the client refuses to connect rather than trust anyone.
 - **Encryption is computed in Python**, since MicroPython has no AES-GCM: expect a fraction of a second per message on a board, and about 3 KB of memory.
 
+### The board's health (0.9.0)
+
+Nothing to write: the component does it, so Kiwibi can tell whether a board crashes or has a weak Wi-Fi signal ("Fleet status" page).
+
+- **At each startup**, the `restarted` event (`Event::Restarted`), with the reason in `reason`: `power_on`, `software` (restart asked by the program), `crash`, `watchdog` (program stuck), `brownout` (voltage too low), `sleep` (woken from deep sleep), `button` (reset button), `unknown`. It is kept like any event and sent at the first connection.
+- **In the status** (`health`), at connection and then every 5 minutes: the Wi-Fi signal in dBm (`wifi`, absent without Wi-Fi), the seconds since startup (`uptime`) and the lowest free memory since startup, in bytes (`lowest_heap`).
+- The Python, .NET and MicroPython examples send neither: these fields are optional. An older Kiwibi ignores them.
+
 ## During an outage
 
 Measurements and events wait in RAM, with their own time, until Kiwibi confirms that it has stored them. The last 60 are kept, which is one hour at one per minute. Restarting the board clears them.
@@ -378,7 +386,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
-| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}`; `health` is optional |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
