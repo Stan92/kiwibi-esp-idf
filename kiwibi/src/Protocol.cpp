@@ -332,7 +332,7 @@ namespace kiwibi {
     }
 
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
-                            bool described)
+                            bool described, const Health& health)
     {
         const Json json(cJSON_CreateObject());
         cJSON_AddBoolToObject(json.get(), "online", true);
@@ -347,6 +347,22 @@ namespace kiwibi {
         if (described)
         {
             cJSON_AddNumberToObject(json.get(), "contract", kContractFormat);
+        }
+        if (health.wifi || health.uptime || health.lowestHeap)
+        {
+            cJSON* values = cJSON_AddObjectToObject(json.get(), "health");
+            if (health.wifi)
+            {
+                cJSON_AddNumberToObject(values, "wifi", *health.wifi);
+            }
+            if (health.uptime)
+            {
+                cJSON_AddNumberToObject(values, "uptime", static_cast<double>(*health.uptime));
+            }
+            if (health.lowestHeap)
+            {
+                cJSON_AddNumberToObject(values, "lowest_heap", static_cast<double>(*health.lowestHeap));
+            }
         }
         return Write(json);
     }

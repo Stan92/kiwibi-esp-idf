@@ -9,11 +9,14 @@
 #include <vector>
 
 #include "kiwibi/Cipher.h"
+#include "kiwibi/Vocabulary.h"
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "mqtt_client.h"
 
 namespace kiwibi {
@@ -26,6 +29,40 @@ namespace kiwibi {
         constexpr size_t kMaxExecuted = 32;        // ordres dont on retient la réponse, ou qui l'attendent
         constexpr int64_t kElementsEveryMs = 1000;  // la liste des éléments part au plus une fois par seconde
         constexpr int64_t kResendMs = 60 * 1000;   // sans accusé après ce délai, on renvoie
+        constexpr uint64_t kHealthEveryUs = 5ULL * 60 * 1000 * 1000;   // l'état, et sa santé, repartent toutes les 5 minutes
+
+        // Pourquoi la carte a démarré, dans le vocabulaire de Kiwibi.
+        const char* RestartReason()
+        {
+            switch (esp_reset_reason())
+            {
+            case ESP_RST_POWERON: return Reason::PowerOn;
+            case ESP_RST_SW: return Reason::Software;
+            case ESP_RST_PANIC: return Reason::Crash;
+            case ESP_RST_INT_WDT:
+            case ESP_RST_TASK_WDT:
+            case ESP_RST_WDT: return Reason::Watchdog;
+            case ESP_RST_BROWNOUT: return Reason::Brownout;
+            case ESP_RST_DEEPSLEEP: return Reason::Sleep;
+            case ESP_RST_EXT: return Reason::Button;
+            default: return Reason::Unknown;
+            }
+        }
+
+        Health ReadHealth()
+        {
+            Health health;
+            wifi_ap_record_t access = {};
+            if (esp_wifi_sta_get_ap_info(&access) == ESP_OK)
+            {
+                health.wifi = access.rssi;
+            }
+            health.uptime = esp_timer_get_time() / 1000000;
+            health.lowestHeap = static_cast<int64_t>(esp_get_minimum_free_heap_size());
+            return health;
+        }
+
+        std::atomic<bool> restartReported{false};   // une fois par démarrage, même si Start est rappelé
         constexpr int kBufferBytes = 4096;
         constexpr const char* kOffline = "{\"online\":false}";
 
@@ -90,6 +127,7 @@ namespace kiwibi {
         bool described = false;   // Describe a été appelée : le contrat est publié
         PhotoHandler onPhoto;                           // de même
         esp_timer_handle_t elementsTimer = nullptr;     // l'envoi retardé de la liste des éléments
+        esp_timer_handle_t healthTimer = nullptr;       // l'état repart toutes les 5 minutes, avec la santé
 
         std::mutex lock;   // protège ce qui suit. Jamais gardé pendant un appel au client MQTT.
         std::deque<Waiting> waiting;
@@ -186,7 +224,7 @@ namespace kiwibi {
                 std::lock_guard<std::mutex> guard(lock);
                 copy = states;
             }
-            Publish(statusTopic, WriteStatus(version, names, copy, described), true);
+            Publish(statusTopic, WriteStatus(version, names, copy, described, ReadHealth()), true);
         }
 
         // Avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce. Conservé par le serveur.
@@ -434,10 +472,13 @@ namespace kiwibi {
     Client::~Client()
     {
         Stop();
-        if (state_->elementsTimer != nullptr)
+        for (esp_timer_handle_t timer : {state_->elementsTimer, state_->healthTimer})
         {
-            esp_timer_stop(state_->elementsTimer);
-            esp_timer_delete(state_->elementsTimer);
+            if (timer != nullptr)
+            {
+                esp_timer_stop(timer);
+                esp_timer_delete(timer);
+            }
         }
     }
 
@@ -559,6 +600,33 @@ namespace kiwibi {
                 .skip_unhandled_events = true,
             };
             esp_timer_create(&timer, &state.elementsTimer);
+        }
+        if (state.healthTimer == nullptr)
+        {
+            const esp_timer_create_args_t timer = {
+                .callback =
+                    [](void* self)
+                {
+                    State& state = *static_cast<State*>(self);
+                    if (state.connected.load())
+                    {
+                        state.PublishStatus();
+                    }
+                },
+                .arg = &state,
+                .dispatch_method = ESP_TIMER_TASK,
+                .name = "kiwibi_health",
+                .skip_unhandled_events = true,
+            };
+            if (esp_timer_create(&timer, &state.healthTimer) == ESP_OK)
+            {
+                esp_timer_start_periodic(state.healthTimer, kHealthEveryUs);
+            }
+        }
+        if (!restartReported.exchange(true))
+        {
+            // Gardé comme tout événement, il part dès la première connexion : Kiwibi sait si la carte plante.
+            Report(Event::Restarted, {{"reason", RestartReason()}});
         }
 
         esp_mqtt_client_config_t config = {};

@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.8.0
+    version: v0.9.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -351,6 +351,14 @@ Sous MicroPython, copiez `kiwibi.py` et `lamp.py` sur la carte, puis remplissez 
 - **Le certificat du serveur doit être fourni** (`authority=`, au format DER) quand le code de connexion n'en contient pas : MicroPython ne connaît aucune autorité. Sans lui, le client refuse de se connecter plutôt que de faire confiance à n'importe qui.
 - **Le chiffrement est calculé en Python**, MicroPython n'offrant pas AES-GCM : comptez une fraction de seconde par message sur une carte, et environ 3 Ko de mémoire.
 
+### La santé de la carte (0.9.0)
+
+Rien à écrire : le composant s'en charge, pour que Kiwibi dise si une carte plante ou si son Wi-Fi est faible (page « État du parc »).
+
+- **À chaque démarrage**, l'événement `restarted` (`Event::Restarted`), avec la raison dans `reason` : `power_on` (mise sous tension), `software` (redémarrage voulu), `crash` (plantage), `watchdog` (programme bloqué), `brownout` (tension trop basse), `sleep` (réveil d'un sommeil profond), `button` (bouton de remise à zéro), `unknown`. Il est gardé comme tout événement et part à la première connexion.
+- **Dans l'état** (`health`), à la connexion puis toutes les 5 minutes : le signal Wi-Fi en dBm (`wifi`, absent sans Wi-Fi), les secondes depuis le démarrage (`uptime`) et la mémoire libre la plus basse depuis le démarrage, en octets (`lowest_heap`).
+- Les exemples Python, .NET et MicroPython n'envoient ni l'un ni l'autre : ces champs sont facultatifs. Un Kiwibi plus ancien les ignore.
+
 ## Pendant une coupure
 
 Les mesures et les événements attendent en mémoire vive, avec leur heure, jusqu'à ce que Kiwibi confirme qu'il les a rangés. Les 60 derniers envois sont gardés, soit une heure à un envoi par minute. Un redémarrage de la carte les efface.
@@ -376,7 +384,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
-| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.8.0","capabilities":["switch"],"state":{"switch":"on"}}` |
+| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

@@ -34,7 +34,7 @@ KEEP_ALIVE = 60
 MAX_WAITING = 20       # envois gardés en mémoire pendant une coupure
 MAX_PACKET = 8192      # un message plus long n'est pas lu
 MAX_CONTRACT_BYTES = 16 * 1024
-SDK_VERSION = "0.8.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
+SDK_VERSION = "0.9.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 
 
 # --- Le vocabulaire de Kiwibi / Kiwibi's vocabulary: kiwibi.Category.WATCH rather than "watch" ---
