@@ -59,7 +59,7 @@ namespace kiwibi {
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
     // La version de ce composant, envoyée à Kiwibi avec celle du programme. La même que dans idf_component.yml.
-    constexpr const char* kSdkVersion = "0.9.0";
+    constexpr const char* kSdkVersion = "0.10.0";
 
     // Vrai pour une version de la forme « 1.2.0 » : trois nombres séparés par des points.
     bool IsVersion(const std::string& text);
@@ -67,11 +67,43 @@ namespace kiwibi {
     // capabilities : les ordres que la carte comprend. described : elle publie aussi son contrat ;
     // sans cette marque, Kiwibi oublie celui d'un programme précédent.
     // La santé de la carte, jointe à son état. Ce qui n'est pas su n'est pas envoyé.
+    // Pourquoi la carte n'a pas pu joindre Kiwibi. Le code envoyé est celui de CodeOf.
+    enum class ConnectionError : uint8_t
+    {
+        WifiNotFound = 1,   // "wifi_not_found" : réseau Wi-Fi introuvable
+        WifiPassword,       // "wifi_password" : mot de passe Wi-Fi refusé
+        NoIp,               // "no_ip" : relié au Wi-Fi, mais aucune adresse IP reçue
+        Dns,                // "dns" : nom du serveur introuvable
+        Tls,                // "tls" : liaison chiffrée refusée (certificat, heure de la carte)
+        MqttRefused,        // "mqtt_refused" : Kiwibi refuse la clé
+        MqttUnreachable,    // "mqtt_unreachable" : serveur injoignable
+    };
+
+    const char* CodeOf(ConnectionError error);
+    std::optional<ConnectionError> ConnectionErrorOf(const std::string& code);
+
+    // La dernière erreur de connexion, et combien de fois elle s'est répétée depuis la dernière liaison réussie.
+    struct LastError
+    {
+        ConnectionError error = ConnectionError::MqttUnreachable;
+        uint32_t count = 0;
+        std::optional<int64_t> at;   // la dernière fois, en secondes Unix, si la carte connaissait l'heure
+    };
+
+    // Une erreur de plus. Une autre sorte d'erreur repart de 1.
+    LastError Note(const std::optional<LastError>& last, ConnectionError error, std::optional<int64_t> at);
+
+    // Faut-il la récrire en mémoire permanente : la mémoire flash s'use. Oui à la première, puis à
+    // 2, 4, 8, 16… répétitions : une carte qui réessaie toutes les 10 secondes pendant une semaine
+    // l'écrit seize fois.
+    bool WorthSaving(const LastError& error);
+
     struct Health
     {
         std::optional<int> wifi;            // signal Wi-Fi, en dBm
         std::optional<int64_t> uptime;      // secondes depuis le démarrage
         std::optional<int64_t> lowestHeap;  // mémoire libre la plus basse depuis le démarrage, en octets
+        std::optional<LastError> lastError; // envoyée une fois, à la première liaison réussie qui la suit
     };
 
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,

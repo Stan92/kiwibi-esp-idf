@@ -17,6 +17,8 @@ import base64
 import hashlib
 import json
 import os
+import socket
+import sys
 import ssl
 import threading
 import time
@@ -30,7 +32,7 @@ KEY_LENGTH = 64        # la clé de la carte : le mot de passe MQTT, puis le sec
 RESEND_SECONDS = 60    # sans accusé après ce délai, la mesure est renvoyée
 MAX_WAITING = 60       # envois gardés en mémoire pendant une coupure
 MAX_CONTRACT_BYTES = 16 * 1024
-SDK_VERSION = "0.9.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
+SDK_VERSION = "0.10.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 MAX_ELEMENTS = 64
 MAX_ELEMENTS_BYTES = 16 * 1024
 ELEMENTS_EVERY = 1.0   # la liste des éléments part au plus une fois par seconde
@@ -186,6 +188,8 @@ class Device:
         self._elements_timer = None
         self._client = None
         self.connected = False
+        # Pourquoi la dernière connexion a échoué, jusqu'à la liaison réussie suivante (en mémoire seulement).
+        self.last_error = None
 
     # --- Avant start : ce que la carte sait faire ---
 
@@ -248,6 +252,7 @@ class Device:
         # Publié par le serveur lui-même si le programme disparaît sans prévenir.
         client.will_set(self._prefix + "status", self._close("status", {"online": False}), qos=1, retain=True)
         client.on_connect, client.on_disconnect, client.on_message = self._on_connect, self._on_disconnect, self._on_message
+        client.on_connect_fail = self._on_connect_fail
         self._client = client
         client.connect_async(self._host, self._port, keepalive=30)
         client.loop_start()
@@ -324,12 +329,14 @@ class Device:
         if self.connected:
             self._client.publish(self._prefix + kind, self._close(kind, message), qos=1, retain=retain)
 
-    def _publish_status(self):
+    def _publish_status(self, last_error=None):
         with self._lock:
             state = dict(self._state)
         status = {"online": True, "version": self._version, "sdk": SDK_VERSION, "capabilities": list(self._handlers), "state": state}
         if self._contract:
             status["contract"] = 1
+        if last_error:
+            status["health"] = {"last_error": last_error}   # seulement dans le premier état d'une liaison
         self._publish("status", status, retain=True)
 
     def _publish_contract(self):
@@ -390,13 +397,30 @@ class Device:
         for kind, message, _ in due:
             self._publish(kind, message)
 
+    def _note_error(self, code):
+        last = self.last_error
+        count = last["count"] + 1 if last and last["code"] == code else 1
+        self.last_error = {"code": code, "count": count, "at": int(time.time())}
+
+    def _on_connect_fail(self, client, userdata):
+        # Appelée par paho pendant qu'il traite l'erreur : elle est encore lisible.
+        error = sys.exc_info()[1]
+        if isinstance(error, socket.gaierror):
+            self._note_error("dns")
+        elif isinstance(error, ssl.SSLError):
+            self._note_error("tls")
+        else:
+            self._note_error("mqtt_unreachable")
+
     def _on_connect(self, client, userdata, flags, reason, properties):
         if reason.is_failure:
+            self._note_error("mqtt_refused")   # Kiwibi refuse la clé
             return
         self.connected = True
+        last_error, self.last_error = self.last_error, None
         client.subscribe([(self._prefix + "acks/+", 1), (self._prefix + "commands/+", 1)])
         self._publish_contract()   # avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce
-        self._publish_status()
+        self._publish_status(last_error)
         with self._lock:
             self._elements_sent = None   # la liste repart à chaque connexion
         self._publish_elements()

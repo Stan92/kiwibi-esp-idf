@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.9.0
+    version: v0.10.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -106,6 +106,8 @@ idf.py build flash monitor
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
 | `SetElements(list)` | announces the list of elements and their state |
+| `kiwibi::WatchConnection()` | watches the Wi-Fi to know why the board does not connect; before Wi-Fi |
+| `kiwibi::LastConnectionError()` | the last connection error, to show on the board |
 | `Reply(command, result)` | answers an element command whose handler returned `Later()` |
 
 ### Versions (0.7.0)
@@ -361,6 +363,38 @@ Nothing to write: the component does it, so Kiwibi can tell whether a board cras
 - **In the status** (`health`), at connection and then every 5 minutes: the Wi-Fi signal in dBm (`wifi`, absent without Wi-Fi), the seconds since startup (`uptime`) and the lowest free memory since startup, in bytes (`lowest_heap`).
 - The Python, .NET and MicroPython examples send neither: these fields are optional. An older Kiwibi ignores them.
 
+### Why the board could not connect (0.10.0)
+
+When a board cannot reach Kiwibi, Kiwibi cannot know why: the board does not talk to it. So the component keeps the last connection error and sends it with the next successful connection, once, in `health.last_error`: `{"code":"wifi_password","count":37,"at":1798224291}` (`at`: Unix seconds, absent if the board did not know the time).
+
+| Code | What happened |
+|---|---|
+| `wifi_not_found` | Wi-Fi network not found (name, 2.4 GHz band, distance) |
+| `wifi_password` | Wi-Fi password refused |
+| `no_ip` | joined the Wi-Fi, but got no IP address within 30 s |
+| `dns` | server name not found |
+| `tls` | encrypted link refused (certificate, board's clock) |
+| `mqtt_refused` | Kiwibi refuses the key (board unlinked, new key created) |
+| `mqtt_unreachable` | server unreachable |
+
+```cpp
+nvs_flash_init();
+esp_event_loop_create_default();
+kiwibi::WatchConnection();   // before Wi-Fi: otherwise its startup errors are not seen
+// … connect the Wi-Fi, then kiwibi.Start(…) …
+
+// On the board's web page or screen, when Kiwibi cannot be reached:
+if (const auto last = kiwibi::LastConnectionError())
+{
+    printf("%s, %u times\n", kiwibi::CodeOf(last->error), static_cast<unsigned>(last->count));
+}
+```
+
+- `Start` also calls `WatchConnection`: without the call before Wi-Fi, only the errors after `Start` are seen.
+- The error is kept in non-volatile storage (NVS namespace `kiwibi`), even across restarts: written at the 1st, 2nd, 4th, 8th… repetition, so as not to wear the flash. Without `nvs_flash_init()`, it stays in RAM.
+- While the board has no IP address, failures to reach the server are not recorded: the cause is already the Wi-Fi.
+- Python, .NET and MicroPython fill the same field with what they know (`dns`, `tls`, `mqtt_refused`, `mqtt_unreachable`), in memory only: `last_error` (Python, MicroPython) or `LastError` (.NET).
+
 ## During an outage
 
 Measurements and events wait in RAM, with their own time, until Kiwibi confirms that it has stored them. The last 60 are kept, which is one hour at one per minute. Restarting the board clears them.
@@ -386,7 +420,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
-| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}`; `health` is optional |
+| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}`; `health` is optional |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

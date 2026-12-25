@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MQTTnet;
+using MQTTnet.Adapter;
 using MQTTnet.Protocol;
 
 namespace Kiwibi;
@@ -119,7 +120,7 @@ public sealed class KiwibiDevice : IAsyncDisposable
     private const int MaxWaiting = 60;     // envois gardés en mémoire pendant une coupure
     private const int MaxContractBytes = 16 * 1024;
     /// <summary>Celle du dépôt, envoyée à Kiwibi avec celle du programme. / The repository's, sent along with the program's.</summary>
-    public const string SdkVersion = "0.9.0";
+    public const string SdkVersion = "0.10.0";
     private static readonly TimeSpan ResendAfter = TimeSpan.FromSeconds(60);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -316,11 +317,44 @@ public sealed class KiwibiDevice : IAsyncDisposable
         catch (Exception) when (!_client.IsConnected) { }   // la coupure est arrivée pendant l'envoi : ce qui doit l'être sera renvoyé
     }
 
-    private Task PublishStatusAsync()
+    /// <summary>Pourquoi la dernière connexion a échoué, jusqu'à la liaison réussie suivante (en mémoire seulement).
+    /// Why the last connection failed, until the next successful one (in memory only).</summary>
+    public ConnectionError? LastError { get; private set; }
+
+    /// <param name="Code">« dns », « tls », « mqtt_refused » ou « mqtt_unreachable ».</param>
+    /// <param name="At">La dernière fois, en secondes Unix. / The last time, in Unix seconds.</param>
+    public sealed record ConnectionError(string Code, int Count, long At);
+
+    private void NoteError(Exception error)
+    {
+        var code = "mqtt_unreachable";
+        for (var cause = error; cause is not null; cause = cause.InnerException)
+        {
+            if (cause is MqttConnectingFailedException)   // le serveur MQTT a répondu : il refuse la clé / the MQTT server refuses the key
+                code = "mqtt_refused";
+            else if (cause is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData })
+                code = "dns";
+            else if (cause is System.Security.Authentication.AuthenticationException)
+                code = "tls";
+            else continue;
+            break;
+        }
+        NoteError(code);
+    }
+
+    private void NoteError(string code) =>
+        LastError = new ConnectionError(code, LastError?.Code == code ? LastError.Count + 1 : 1, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+    /// <param name="lastError">Seulement dans le premier état d'une liaison. / Only in the first status of a connection.</param>
+    private Task PublishStatusAsync(ConnectionError? lastError = null)
     {
         Dictionary<string, string> state;
         lock (_lock) state = new(_state);
-        return PublishAsync("status", new { online = true, version = _version, sdk = SdkVersion, capabilities = _handlers.Keys, state, contract = _contract is null ? (int?)null : 1 }, retain: true);
+        return PublishAsync("status", new
+        {
+            online = true, version = _version, sdk = SdkVersion, capabilities = _handlers.Keys, state, contract = _contract is null ? (int?)null : 1,
+            health = lastError is null ? null : new { last_error = lastError },
+        }, retain: true);
     }
 
     private Task PublishContractAsync()
@@ -349,15 +383,26 @@ public sealed class KiwibiDevice : IAsyncDisposable
     {
         try
         {
-            if ((await _client.ConnectAsync(_options, _stop.Token)).ResultCode != MqttClientConnectResultCode.Success) return;
+            var result = await _client.ConnectAsync(_options, _stop.Token);
+            if (result.ResultCode != MqttClientConnectResultCode.Success)
+            {
+                NoteError("mqtt_refused");
+                return;
+            }
+            var lastError = LastError;
+            LastError = null;
             await _client.SubscribeAsync(new MqttClientSubscribeOptionsBuilder()
                 .WithTopicFilter(_prefix + "acks/+", MqttQualityOfServiceLevel.AtLeastOnce)
                 .WithTopicFilter(_prefix + "commands/+", MqttQualityOfServiceLevel.AtLeastOnce).Build(), _stop.Token);
             await PublishContractAsync();   // avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce
-            await PublishStatusAsync();
+            await PublishStatusAsync(lastError);
             await SendWaitingAsync(everything: true);
         }
-        catch (Exception error) when (error is not OperationCanceledException) { }   // serveur injoignable : nouvel essai au prochain tour
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // Serveur injoignable : nouvel essai au prochain tour. / Unreachable: another try on the next round.
+            if (!_client.IsConnected) NoteError(error);
+        }
     }
 
     private Task KeepAsync(string kind, Func<string, object> write)

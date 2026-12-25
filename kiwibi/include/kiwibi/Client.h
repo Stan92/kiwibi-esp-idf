@@ -143,4 +143,16 @@ namespace kiwibi {
         std::unique_ptr<State> state_;
     };
 
+    // Écoute le Wi-Fi, pour savoir pourquoi la carte ne joint pas Kiwibi (réseau introuvable, mot de
+    // passe refusé, pas d'adresse IP). À appeler juste après esp_event_loop_create_default(), avant
+    // de connecter le Wi-Fi : sinon, les erreurs du démarrage ne sont pas vues. Start l'appelle aussi.
+    // La dernière erreur est gardée en mémoire permanente (nvs_flash_init() d'abord) et part vers
+    // Kiwibi à la liaison réussie suivante.
+    void WatchConnection();
+
+    // La dernière erreur de connexion depuis la dernière liaison réussie, même après un redémarrage :
+    // à montrer sur la page web ou l'écran de la carte quand Kiwibi n'est pas joignable. Aucune une
+    // fois la carte reliée. CodeOf(erreur->error) la nomme : « wifi_password »…
+    std::optional<LastError> LastConnectionError();
+
 } // namespace kiwibi

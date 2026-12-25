@@ -70,17 +70,44 @@ int main()
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
     Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["blink"],"state":{},"contract":1})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
-    Check(WriteStatus("1.0.0", {}, {}, false, {-61, 3600, 51200}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
+    Check(WriteStatus("1.0.0", {}, {}, false, {-61, 3600, 51200, std::nullopt}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
           "etat avec la sante");
-    Check(WriteStatus("1.0.0", {}, {}, false, {std::nullopt, 12, std::nullopt}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":[],"state":{},"health":{"uptime":12}})",
+    Check(WriteStatus("1.0.0", {}, {}, false, {std::nullopt, 12, std::nullopt, std::nullopt}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"uptime":12}})",
           "sante sans Wi-Fi");
+
+    // La derniere erreur de connexion : envoyee avec la sante, l'heure seulement si la carte la connaissait.
+    Health failed;
+    failed.lastError = LastError{ConnectionError::WifiPassword, 37, 1798224291};
+    Check(WriteStatus("1.0.0", {}, {}, false, failed) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"last_error":{"code":"wifi_password","count":37,"at":1798224291}}})",
+          "etat avec la derniere erreur");
+    failed.lastError = LastError{ConnectionError::Dns, 1, std::nullopt};
+    Check(WriteStatus("1.0.0", {}, {}, false, failed).find(R"("last_error":{"code":"dns","count":1})") != std::string::npos,
+          "derniere erreur sans heure");
+    for (const char* code : {"wifi_not_found", "wifi_password", "no_ip", "dns", "tls", "mqtt_refused", "mqtt_unreachable"})
+    {
+        Check(ConnectionErrorOf(code) && std::string(CodeOf(*ConnectionErrorOf(code))) == code, code);
+    }
+    Check(!ConnectionErrorOf("other"), "code d'erreur inconnu");
+
+    // Une erreur qui se repete est comptee ; une autre sorte repart de 1.
+    LastError noted = Note(std::nullopt, ConnectionError::Tls, std::nullopt);
+    Check(noted.count == 1 && WorthSaving(noted), "premiere erreur, gardee");
+    noted = Note(noted, ConnectionError::Tls, 10);
+    Check(noted.count == 2 && noted.at == 10 && WorthSaving(noted), "deuxieme, gardee");
+    noted = Note(noted, ConnectionError::Tls, 20);
+    Check(noted.count == 3 && !WorthSaving(noted), "troisieme, pas recrite");
+    noted = Note(noted, ConnectionError::Tls, 30);
+    Check(noted.count == 4 && WorthSaving(noted), "quatrieme, gardee");
+    noted = Note(noted, ConnectionError::Dns, std::nullopt);
+    Check(noted.count == 1 && noted.error == ConnectionError::Dns && !noted.at, "autre sorte : repart de 1");
     Check(IsVersion("1.0.0") && IsVersion("12.34.567"), "versions bien formees");
     Check(!IsVersion("1.0") && !IsVersion("3628ec0-dirty") && !IsVersion("1.0.0.1") && !IsVersion("1..0") && !IsVersion(".1.0") &&
               !IsVersion("1.0.") && !IsVersion("v1.0.0") && !IsVersion(""),

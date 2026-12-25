@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.9.0
+    version: v0.10.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -104,6 +104,8 @@ idf.py build flash monitor
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | décrit une mesure ou un événement qui n'est pas au catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | décrit une sorte d'[élément](#des-objets-derrière-la-carte--les-éléments-050) (une ampoule) et ses ordres |
 | `SetElements(liste)` | annonce la liste des éléments et leur état |
+| `kiwibi::WatchConnection()` | écoute le Wi-Fi pour savoir pourquoi la carte ne se connecte pas ; avant le Wi-Fi |
+| `kiwibi::LastConnectionError()` | la dernière erreur de connexion, à montrer sur la carte |
 | `Reply(ordre, résultat)` | répond à un ordre d'élément dont la fonction a rendu `Later()` |
 
 ### Les versions (0.7.0)
@@ -359,6 +361,38 @@ Rien à écrire : le composant s'en charge, pour que Kiwibi dise si une carte pl
 - **Dans l'état** (`health`), à la connexion puis toutes les 5 minutes : le signal Wi-Fi en dBm (`wifi`, absent sans Wi-Fi), les secondes depuis le démarrage (`uptime`) et la mémoire libre la plus basse depuis le démarrage, en octets (`lowest_heap`).
 - Les exemples Python, .NET et MicroPython n'envoient ni l'un ni l'autre : ces champs sont facultatifs. Un Kiwibi plus ancien les ignore.
 
+### Pourquoi la carte n'a pas pu se connecter (0.10.0)
+
+Quand une carte ne joint pas Kiwibi, Kiwibi ne peut pas savoir pourquoi : elle ne lui parle pas. Le composant garde donc la dernière erreur de connexion et l'envoie à la liaison réussie suivante, une seule fois, dans `health.last_error` : `{"code":"wifi_password","count":37,"at":1798224291}` (`at` : secondes Unix, absent si la carte ne connaissait pas l'heure).
+
+| Code | Ce qui s'est passé |
+|---|---|
+| `wifi_not_found` | réseau Wi-Fi introuvable (nom, bande 2,4 GHz, distance) |
+| `wifi_password` | mot de passe Wi-Fi refusé |
+| `no_ip` | reliée au Wi-Fi, mais aucune adresse IP reçue en 30 s |
+| `dns` | nom du serveur introuvable |
+| `tls` | liaison chiffrée refusée (certificat, heure de la carte) |
+| `mqtt_refused` | Kiwibi refuse la clé (carte déliée, nouvelle clé créée) |
+| `mqtt_unreachable` | serveur injoignable |
+
+```cpp
+nvs_flash_init();
+esp_event_loop_create_default();
+kiwibi::WatchConnection();   // avant le Wi-Fi : sinon ses erreurs du démarrage ne sont pas vues
+// … connecter le Wi-Fi, puis kiwibi.Start(…) …
+
+// Sur la page web ou l'écran de la carte, quand Kiwibi n'est pas joignable :
+if (const auto last = kiwibi::LastConnectionError())
+{
+    printf("%s, %u fois\n", kiwibi::CodeOf(last->error), static_cast<unsigned>(last->count));
+}
+```
+
+- `Start` appelle aussi `WatchConnection` : sans l'appel avant le Wi-Fi, seules les erreurs qui suivent `Start` sont vues.
+- L'erreur est gardée en mémoire permanente (espace `kiwibi` de NVS), même après un redémarrage : écrite à la 1re, 2e, 4e, 8e… répétition, pour ne pas user la mémoire flash. Sans `nvs_flash_init()`, elle reste en mémoire vive.
+- Pendant que la carte n'a pas d'adresse IP, les échecs vers le serveur ne sont pas notés : la cause est déjà le Wi-Fi.
+- Python, .NET et MicroPython remplissent le même champ avec ce qu'ils savent (`dns`, `tls`, `mqtt_refused`, `mqtt_unreachable`), en mémoire seulement : `last_error` (Python, MicroPython) ou `LastError` (.NET).
+
 ## Pendant une coupure
 
 Les mesures et les événements attendent en mémoire vive, avec leur heure, jusqu'à ce que Kiwibi confirme qu'il les a rangés. Les 60 derniers envois sont gardés, soit une heure à un envoi par minute. Un redémarrage de la carte les efface.
@@ -384,7 +418,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
-| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.9.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
+| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |
