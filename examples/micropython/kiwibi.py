@@ -34,7 +34,7 @@ KEEP_ALIVE = 60
 MAX_WAITING = 20       # envois gardés en mémoire pendant une coupure
 MAX_PACKET = 8192      # un message plus long n'est pas lu
 MAX_CONTRACT_BYTES = 16 * 1024
-SDK_VERSION = "0.9.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
+SDK_VERSION = "0.10.0"   # celle du dépôt, envoyée à Kiwibi avec celle du programme
 
 
 # --- Le vocabulaire de Kiwibi / Kiwibi's vocabulary: kiwibi.Category.WATCH rather than "watch" ---
@@ -280,6 +280,7 @@ class Device:
         self._tried_at = self._heard_at = self._pinged_at = None
         self.connected = False
         self.error = None        # pourquoi la dernière connexion a échoué / why the last connection failed
+        self.last_error = None   # {"code": "dns", "count": 3, "at": …} : envoyée à la liaison suivante / sent with the next connection
 
     # --- Avant start : ce que la carte sait faire / Before start: what the board can do ---
 
@@ -421,10 +422,12 @@ class Device:
         body = _text(self._prefix + kind) + struct.pack(">H", self._packet_id) + self._close(kind, message)
         self._socket.write(_packet(0x33 if retain else 0x32, body))
 
-    def _publish_status(self):
+    def _publish_status(self, last_error=None):
         status = {"online": True, "version": self._version, "sdk": SDK_VERSION, "capabilities": self._order, "state": self._state}
         if self._contract:
             status["contract"] = 1
+        if last_error:
+            status["health"] = {"last_error": last_error}   # seulement dans le premier état d'une liaison
         self._publish("status", status, retain=True)
 
     def _publish_contract(self):
@@ -443,15 +446,29 @@ class Device:
             return
         self._publish("contract", contract, retain=True)
 
+    def _note_error(self, code):
+        """Pourquoi la connexion a échoué, jusqu'à la liaison réussie suivante.
+        Why the connection failed, until the next successful one."""
+        last = self.last_error
+        count = last["count"] + 1 if last and last["code"] == code else 1
+        self.last_error = {"code": code, "count": count}
+        if time.gmtime()[0] >= 2024:   # horloge réglée / clock set
+            # Certains portages comptent depuis 2000 / some ports count from 2000.
+            self.last_error["at"] = int(time.time()) + (946684800 if time.gmtime(0)[0] == 2000 else 0)
+
     def _connect(self):
+        step = "dns"   # l'étape en cours, pour nommer l'erreur / the current step, to name the error
         try:
             address = socket.getaddrinfo(self._host, self._port)[0][-1]
+            step = "mqtt_unreachable"
             plain = socket.socket()
             plain.connect(address)
+            step = "tls"
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.load_verify_locations(cadata=self._authority)
             context.verify_mode = ssl.CERT_REQUIRED
             self._socket = context.wrap_socket(plain, server_hostname=self._name)
+            step = "mqtt_unreachable"
 
             # La « dernière volonté » : publiée par le serveur si la carte disparaît sans prévenir.
             will = self._close("status", {"online": False})
@@ -461,7 +478,9 @@ class Device:
             self._socket.write(_packet(0x10, body))
             answer = self._exactly(4)
             if answer[0] != 0x20 or answer[3] != 0:
+                step = "mqtt_refused"
                 raise OSError("connexion refusee")
+            step = None
 
             topics = b"".join(_text(self._prefix + kind + "/+") + b"\x01" for kind in ("acks", "commands"))
             self._socket.write(_packet(0x82, b"\x00\x01" + topics))
@@ -469,12 +488,15 @@ class Device:
             self._poll.register(self._socket, select.POLLIN)
             self._heard_at = self._pinged_at = time.time()
             self.connected = True
+            last_error, self.last_error = self.last_error, None
             self._publish_contract()   # avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce
-            self._publish_status()
+            self._publish_status(last_error)
             self._send_waiting(everything=True)
             self.error = None
         except (OSError, ValueError) as error:
             self.error = repr(error)
+            if step:
+                self._note_error(step)
             self._drop()
 
     def _exactly(self, count):

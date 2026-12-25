@@ -331,6 +331,48 @@ namespace kiwibi {
         return numbers == 2 && digits > 0;
     }
 
+    namespace
+    {
+        constexpr std::pair<ConnectionError, const char*> kErrorCodes[] = {
+            {ConnectionError::WifiNotFound, "wifi_not_found"}, {ConnectionError::WifiPassword, "wifi_password"},
+            {ConnectionError::NoIp, "no_ip"},                  {ConnectionError::Dns, "dns"},
+            {ConnectionError::Tls, "tls"},                     {ConnectionError::MqttRefused, "mqtt_refused"},
+            {ConnectionError::MqttUnreachable, "mqtt_unreachable"},
+        };
+    }
+
+    const char* CodeOf(ConnectionError error)
+    {
+        for (const auto& [known, code] : kErrorCodes)
+        {
+            if (known == error)
+            {
+                return code;
+            }
+        }
+        return "mqtt_unreachable";
+    }
+
+    std::optional<ConnectionError> ConnectionErrorOf(const std::string& code)
+    {
+        for (const auto& [error, known] : kErrorCodes)
+        {
+            if (code == known)
+            {
+                return error;
+            }
+        }
+        return std::nullopt;
+    }
+
+    LastError Note(const std::optional<LastError>& last, ConnectionError error, std::optional<int64_t> at)
+    {
+        const uint32_t count = last && last->error == error && last->count < UINT32_MAX ? last->count + 1 : 1;
+        return {error, count, at};
+    }
+
+    bool WorthSaving(const LastError& error) { return error.count > 0 && (error.count & (error.count - 1)) == 0; }
+
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
                             bool described, const Health& health)
     {
@@ -348,7 +390,7 @@ namespace kiwibi {
         {
             cJSON_AddNumberToObject(json.get(), "contract", kContractFormat);
         }
-        if (health.wifi || health.uptime || health.lowestHeap)
+        if (health.wifi || health.uptime || health.lowestHeap || health.lastError)
         {
             cJSON* values = cJSON_AddObjectToObject(json.get(), "health");
             if (health.wifi)
@@ -362,6 +404,16 @@ namespace kiwibi {
             if (health.lowestHeap)
             {
                 cJSON_AddNumberToObject(values, "lowest_heap", static_cast<double>(*health.lowestHeap));
+            }
+            if (health.lastError)
+            {
+                cJSON* last = cJSON_AddObjectToObject(values, "last_error");
+                cJSON_AddStringToObject(last, "code", CodeOf(health.lastError->error));
+                cJSON_AddNumberToObject(last, "count", health.lastError->count);
+                if (health.lastError->at)
+                {
+                    cJSON_AddNumberToObject(last, "at", static_cast<double>(*health.lastError->at));
+                }
             }
         }
         return Write(json);

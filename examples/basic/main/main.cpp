@@ -69,6 +69,13 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+    // Avant le Wi-Fi : Kiwibi saura pourquoi la carte n'a pas pu le joindre.
+    // Before Wi-Fi: Kiwibi will know why the board could not reach it.
+    kiwibi::WatchConnection();
+    if (const auto last = kiwibi::LastConnectionError())
+    {
+        ESP_LOGW(TAG, "Last connection error: %s (%u times)", kiwibi::CodeOf(last->error), static_cast<unsigned>(last->count));
+    }
     gpio_set_direction(kLed, GPIO_MODE_OUTPUT);
     gpio_set_level(kLed, 0);
 

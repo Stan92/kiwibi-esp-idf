@@ -10,12 +10,14 @@
 
 #include "kiwibi/Cipher.h"
 #include "kiwibi/Vocabulary.h"
+#include "Watcher.h"
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_tls_errors.h"
 #include "esp_wifi.h"
 #include "mqtt_client.h"
 
@@ -46,6 +48,28 @@ namespace kiwibi {
             case ESP_RST_DEEPSLEEP: return Reason::Sleep;
             case ESP_RST_EXT: return Reason::Button;
             default: return Reason::Unknown;
+            }
+        }
+
+        // Pourquoi la connexion au serveur n'a pas pu se faire. Une liaison coupée en cours de route n'en dit rien.
+        std::optional<ConnectionError> TransportError(const esp_mqtt_error_codes_t& codes)
+        {
+            if (codes.error_type != MQTT_ERROR_TYPE_TCP_TRANSPORT)
+            {
+                return std::nullopt;
+            }
+            switch (codes.esp_tls_last_esp_err)
+            {
+            case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
+                return ConnectionError::Dns;
+            case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
+            case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
+            case ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET:
+                return ConnectionError::MqttUnreachable;
+            case ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED:
+                return ConnectionError::Tls;
+            default:
+                return codes.esp_tls_stack_err != 0 ? std::optional(ConnectionError::Tls) : std::nullopt;
             }
         }
 
@@ -212,7 +236,8 @@ namespace kiwibi {
                    esp_mqtt_client_enqueue(client, topic.c_str(), closed.data(), static_cast<int>(closed.size()), 1, retain, true) >= 0;
         }
 
-        void PublishStatus()
+        // lastError : seulement dans le premier état d'une liaison.
+        void PublishStatus(std::optional<LastError> lastError = std::nullopt)
         {
             std::vector<std::string> names;
             for (const Known& known : handlers)
@@ -224,7 +249,9 @@ namespace kiwibi {
                 std::lock_guard<std::mutex> guard(lock);
                 copy = states;
             }
-            Publish(statusTopic, WriteStatus(version, names, copy, described, ReadHealth()), true);
+            Health health = ReadHealth();
+            health.lastError = lastError;
+            Publish(statusTopic, WriteStatus(version, names, copy, described, health), true);
         }
 
         // Avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce. Conservé par le serveur.
@@ -439,7 +466,7 @@ namespace kiwibi {
                 esp_mqtt_client_subscribe(state.client, (state.prefix + "acks/+").c_str(), 1);
                 esp_mqtt_client_subscribe(state.client, (state.prefix + "commands/+").c_str(), 1);
                 state.PublishContract();
-                state.PublishStatus();
+                state.PublishStatus(watcher::Take());
                 {
                     std::lock_guard<std::mutex> guard(state.lock);
                     state.elementsSent.clear();   // la liste repart à chaque connexion
@@ -457,9 +484,19 @@ namespace kiwibi {
                 state.OnMessage(event);
                 break;
             case MQTT_EVENT_ERROR:
-                if (event.error_handle != nullptr && event.error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
+                if (event.error_handle == nullptr)
+                {
+                    break;
+                }
+                if (event.error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
                 {
                     ESP_LOGE(TAG, "Kiwibi refuse la cle de cette carte");
+                    watcher::Note(ConnectionError::MqttRefused);
+                }
+                else if (const std::optional<ConnectionError> error = TransportError(*event.error_handle);
+                         error && !state.connected.load() && watcher::NetworkUp())
+                {
+                    watcher::Note(*error);
                 }
                 break;
             default:
@@ -574,6 +611,7 @@ namespace kiwibi {
             return false;
         }
         Stop();
+        WatchConnection();   // sans effet si l'application l'a déjà appelée
 
         State& state = *state_;
         state.connection = *connection;   // gardée : le client MQTT lit le certificat à chaque connexion
