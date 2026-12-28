@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.11.0
+    version: v0.11.1
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -450,7 +450,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
-| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
+| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

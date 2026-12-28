@@ -70,20 +70,20 @@ int main()
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
     Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["blink"],"state":{},"contract":1})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
     Check(WriteStatus("1.0.0", {}, {}, false, {-61, 3600, 51200, std::nullopt}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
           "etat avec la sante");
     Check(WriteStatus("1.0.0", {}, {}, false, {std::nullopt, 12, std::nullopt, std::nullopt}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"uptime":12}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":[],"state":{},"health":{"uptime":12}})",
           "sante sans Wi-Fi");
 
     Check(WriteStatus("1.0.0", {}, {}, false, {}, {"ESP32-C6", "0.2", 1, 8, "v6.1.1", "2026-12-28"}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},)"
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":[],"state":{},)"
               R"("hardware":{"chip":"ESP32-C6","revision":"0.2","cores":1,"flash_mb":8,"idf":"v6.1.1","built":"2026-12-28"}})",
           "etat avec le materiel");
     Check(ChipName("esp32c6") == "ESP32-C6" && ChipName("esp32p4") == "ESP32-P4" && ChipName("esp32") == "ESP32", "nom de la puce");
@@ -94,7 +94,7 @@ int main()
     Health failed;
     failed.lastError = LastError{ConnectionError::WifiPassword, 37, 1798224291};
     Check(WriteStatus("1.0.0", {}, {}, false, failed) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"last_error":{"code":"wifi_password","count":37,"at":1798224291}}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.1","capabilities":[],"state":{},"health":{"last_error":{"code":"wifi_password","count":37,"at":1798224291}}})",
           "etat avec la derniere erreur");
     failed.lastError = LastError{ConnectionError::Dns, 1, std::nullopt};
     Check(WriteStatus("1.0.0", {}, {}, false, failed).find(R"("last_error":{"code":"dns","count":1})") != std::string::npos,
