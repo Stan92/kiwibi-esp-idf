@@ -32,7 +32,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.10.0
+    version: v0.11.0
 ```
 
 `idf.py build` télécharge alors le composant, ainsi que le client MQTT et cJSON d'Espressif.
@@ -103,6 +103,7 @@ idf.py build flash monitor
 | `OnOrder(nom, description, fonction)` | déclare un ordre et le décrit à Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | décrit une mesure ou un événement qui n'est pas au catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | décrit une sorte d'[élément](#des-objets-derrière-la-carte--les-éléments-050) (une ampoule) et ses ordres |
+| `DescribeElementState(…)`, `SetElementCategory(…)` | décrit un [état](#les-états-dun-élément-0110) que ces objets annoncent, et leur icône |
 | `SetElements(liste)` | annonce la liste des éléments et leur état |
 | `kiwibi::WatchConnection()` | écoute le Wi-Fi pour savoir pourquoi la carte ne se connecte pas ; avant le Wi-Fi |
 | `kiwibi::LastConnectionError()` | la dernière erreur de connexion, à montrer sur la carte |
@@ -255,6 +256,28 @@ kiwibi.SetElements({{"a4c138963672c25b", "light", "Salon", true, {{"on", "on"}, 
 - **L'assistant** de Kiwibi lit les noms des objets, mais pas leur état, sauf si un administrateur l'ouvre. Marquez confidentiels le paramètre du nom et l'événement « injoignable ».
 - **Les limites** : 8 sortes, 16 ordres par sorte.
 
+### Les états d'un élément (0.11.0)
+
+Un capteur annonce des états que Kiwibi ne peut pas régler : une porte est ouverte, une pile est à 85 %. La carte les décrit, et Kiwibi les affiche **sans connaître ce capteur d'avance**.
+
+```cpp
+kiwibi.DescribeElementKind("door", "Porte", "Portes");
+kiwibi.SetElementCategory("door", kiwibi::Category::Contact);   // son icône
+kiwibi.DescribeElementState("door", {"Porte", kiwibi::Choose("contact", {{"open", "Ouverte"}, {"closed", "Fermée"}})});
+kiwibi.DescribeElementState("door", {"Pile", kiwibi::Number("battery", 0, 100, "%")});
+kiwibi.DescribeElementState("door", {"Pile à remplacer", kiwibi::Switch("battery_low"), true});   // true : une alerte
+
+// Kiwibi montre « Ouverte · Pile 85 % ».
+kiwibi.SetElements({{"24d660fffe000001", "door", "Entrée", true, {{"contact", "open"}, {"battery", "85"}, {"battery_low", "off"}}, std::nullopt}});
+```
+
+- **Avant `Start`**, après `DescribeElementKind`. L'ordre des appels est celui de l'affichage.
+- **Un choix** s'affiche par son nom seul (« Ouverte ») ; un nombre ou un texte, avec le nom de l'état (« Pile 85 % »).
+- **Une alerte** (`Switch` seulement) s'affiche en rouge quand elle vaut `on`, et pas du tout quand elle vaut `off`.
+- **Une valeur que la carte ne connaît pas encore** ne s'annonce pas : Kiwibi n'affiche rien pour elle.
+- Les limites de `Number` ne servent pas ici. **16 états** par sorte au plus.
+- Un Kiwibi plus ancien ignore ces descriptions.
+
 ### La catégorie (0.6.0)
 
 Le rôle principal de la carte, pour son icône dans Kiwibi. **Une seule par carte**, même si elle fait plusieurs choses : une montre qui joue la radio reste une montre, et sa radio apparaît dans sa page avec ses commandes.
@@ -309,6 +332,7 @@ kiwibi.Translate("en", {{Key::Name(), "Desk lamp"},
 | `Key::Parameter(ordre, paramètre)`, `Key::Choice(ordre, paramètre, choix)` | le nom d'un paramètre, d'un choix |
 | `Key::Group(nom)` | un groupe d'ordres, d'après son nom dans la langue de la carte |
 | `Key::Kind(sorte)`, `Key::Order("light.on")` | une sorte d'éléments, l'un de ses ordres |
+| `Key::State(sorte, état)`, `Key::StateChoice(sorte, état, choix)` | un état de cette sorte, l'un de ses choix |
 
 - **Facultatif** : ce qui n'est pas traduit reste dans la langue de la carte.
 - **Le vocabulaire commun est déjà traduit** par Kiwibi : `temperature`, `reboot`… n'ont rien à traduire.
@@ -360,6 +384,14 @@ Rien à écrire : le composant s'en charge, pour que Kiwibi dise si une carte pl
 - **À chaque démarrage**, l'événement `restarted` (`Event::Restarted`), avec la raison dans `reason` : `power_on` (mise sous tension), `software` (redémarrage voulu), `crash` (plantage), `watchdog` (programme bloqué), `brownout` (tension trop basse), `sleep` (réveil d'un sommeil profond), `button` (bouton de remise à zéro), `unknown`. Il est gardé comme tout événement et part à la première connexion.
 - **Dans l'état** (`health`), à la connexion puis toutes les 5 minutes : le signal Wi-Fi en dBm (`wifi`, absent sans Wi-Fi), les secondes depuis le démarrage (`uptime`) et la mémoire libre la plus basse depuis le démarrage, en octets (`lowest_heap`).
 - Les exemples Python, .NET et MicroPython n'envoient ni l'un ni l'autre : ces champs sont facultatifs. Un Kiwibi plus ancien les ignore.
+
+### Le matériel (0.11.0)
+
+Rien à écrire non plus. Dans l'état, `hardware` donne la puce et sa révision, le nombre de cœurs, la taille de la flash en Mo, la version d'ESP-IDF et le jour de la compilation : `{"chip":"ESP32-C6","revision":"0.2","cores":1,"flash_mb":8,"idf":"v6.1.1","built":"2026-12-28"}`. La marque de la carte n'y est pas : la puce ne la connaît pas.
+
+Un élément peut aussi porter la marque et le modèle que l'objet donne de lui-même, comme un capteur Zigbee : `element.maker = "SONOFF"; element.model = "SNZB-04P";`. Laissez-les vides si l'objet ne les donne pas.
+
+Seule l'administration de Kiwibi montre ces informations.
 
 ### Pourquoi la carte n'a pas pu se connecter (0.10.0)
 
@@ -418,7 +450,7 @@ Adresses MQTT, où `kiwibi` est la racine donnée par le code de connexion :
 
 | Adresse | Sens | Contenu, une fois déchiffré |
 |---|---|---|
-| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
+| `kiwibi/v1/<carte>/status` | carte → serveur, gardé | `{"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}` ; `health` est facultatif |
 | `kiwibi/v1/<carte>/contract` | carte → serveur, gardé | le contrat, voir ci-dessous. `status` porte alors `"contract":1` |
 | `kiwibi/v1/<carte>/elements` | carte → serveur, gardé | `[{"id":"a4c1…","kind":"light","name":"Salon","reachable":true,"state":{"on":"on"}}]` ; un ordre d'élément arrive comme `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<carte>/telemetry` | carte → serveur | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

@@ -34,7 +34,7 @@ dependencies:
   kiwibi:
     git: https://github.com/Stan92/kiwibi-esp-idf.git
     path: kiwibi
-    version: v0.10.0
+    version: v0.11.0
 ```
 
 `idf.py build` then downloads the component, along with Espressif's MQTT client and cJSON.
@@ -105,6 +105,7 @@ idf.py build flash monitor
 | `OnOrder(name, description, function)` | declares a command and describes it to Kiwibi |
 | `DescribeMeasure(…)`, `DescribeEvent(…)` | describes a measurement or an event that is not in the catalogue |
 | `DescribeElementKind(…)`, `OnElementOrder(…)` | describes a kind of [element](#objects-behind-the-board-elements-050) (a bulb) and its commands |
+| `DescribeElementState(…)`, `SetElementCategory(…)` | describes a [state](#element-states-0110) these objects report, and their icon |
 | `SetElements(list)` | announces the list of elements and their state |
 | `kiwibi::WatchConnection()` | watches the Wi-Fi to know why the board does not connect; before Wi-Fi |
 | `kiwibi::LastConnectionError()` | the last connection error, to show on the board |
@@ -257,6 +258,28 @@ kiwibi.SetElements({{"a4c138963672c25b", "light", "Living room", true, {{"on", "
 - **Kiwibi's assistant** reads the objects' names, but not their state, unless an administrator opens it. Mark the name parameter and the "unreachable" event as confidential.
 - **Limits**: 8 kinds, 16 commands per kind.
 
+### Element states (0.11.0)
+
+A sensor reports states that Kiwibi cannot set: a door is open, a battery is at 85%. The board describes them, and Kiwibi shows them **without knowing that sensor beforehand**.
+
+```cpp
+kiwibi.DescribeElementKind("door", "Door", "Doors");
+kiwibi.SetElementCategory("door", kiwibi::Category::Contact);   // its icon
+kiwibi.DescribeElementState("door", {"Door", kiwibi::Choose("contact", {{"open", "Open"}, {"closed", "Closed"}})});
+kiwibi.DescribeElementState("door", {"Battery", kiwibi::Number("battery", 0, 100, "%")});
+kiwibi.DescribeElementState("door", {"Battery to replace", kiwibi::Switch("battery_low"), true});   // true: an alert
+
+// Kiwibi shows "Open · Battery 85%".
+kiwibi.SetElements({{"24d660fffe000001", "door", "Entrance", true, {{"contact", "open"}, {"battery", "85"}, {"battery_low", "off"}}, std::nullopt}});
+```
+
+- **Before `Start`**, after `DescribeElementKind`. They are shown in the order of the calls.
+- **A choice** is shown by its name alone ("Open"); a number or a text, with the name of the state ("Battery 85%").
+- **An alert** (`Switch` only) is shown in red when it is `on`, and not at all when it is `off`.
+- **A value the board does not know yet** is simply not announced: Kiwibi shows nothing for it.
+- The limits given to `Number` are not used here. At most **16 states** per kind.
+- An older Kiwibi ignores these descriptions.
+
 ### Category (0.6.0)
 
 The board's main role, for its icon in Kiwibi. **One per board**, even if it does several things: a watch that plays the radio stays a watch, and its radio appears on its page with its commands.
@@ -311,6 +334,7 @@ kiwibi.Translate("en", {{Key::Name(), "Desk lamp"},
 | `Key::Parameter(command, parameter)`, `Key::Choice(command, parameter, choice)` | a parameter's or a choice's name |
 | `Key::Group(name)` | a group of commands, by its name in the board's language |
 | `Key::Kind(kind)`, `Key::Order("light.on")` | an element kind, one of its commands |
+| `Key::State(kind, state)`, `Key::StateChoice(kind, state, choice)` | a state of that kind, one of its choices |
 
 - **Optional**: what is not translated stays in the board's language.
 - **The shared vocabulary is already translated** by Kiwibi: `temperature`, `reboot`… need nothing.
@@ -362,6 +386,14 @@ Nothing to write: the component does it, so Kiwibi can tell whether a board cras
 - **At each startup**, the `restarted` event (`Event::Restarted`), with the reason in `reason`: `power_on`, `software` (restart asked by the program), `crash`, `watchdog` (program stuck), `brownout` (voltage too low), `sleep` (woken from deep sleep), `button` (reset button), `unknown`. It is kept like any event and sent at the first connection.
 - **In the status** (`health`), at connection and then every 5 minutes: the Wi-Fi signal in dBm (`wifi`, absent without Wi-Fi), the seconds since startup (`uptime`) and the lowest free memory since startup, in bytes (`lowest_heap`).
 - The Python, .NET and MicroPython examples send neither: these fields are optional. An older Kiwibi ignores them.
+
+### The hardware (0.11.0)
+
+Nothing to write here either. In the status, `hardware` gives the chip and its revision, the number of cores, the flash size in MB, the ESP-IDF version and the build day: `{"chip":"ESP32-C6","revision":"0.2","cores":1,"flash_mb":8,"idf":"v6.1.1","built":"2026-12-28"}`. The brand of the board is not there: the chip does not know it.
+
+An element can also carry the brand and model that the object gives about itself, as a Zigbee sensor does: `element.maker = "SONOFF"; element.model = "SNZB-04P";`. Leave them empty if the object does not give them.
+
+Only the Kiwibi administration shows this information.
 
 ### Why the board could not connect (0.10.0)
 
@@ -420,7 +452,7 @@ MQTT topics, where `kiwibi` is the root given by the connection code:
 
 | Topic | Direction | Content, once decrypted |
 |---|---|---|
-| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}`; `health` is optional |
+| `kiwibi/v1/<board>/status` | board → server, retained | `{"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["switch"],"state":{"switch":"on"},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}}`; `health` is optional |
 | `kiwibi/v1/<board>/contract` | board → server, retained | the contract, see below. `status` then carries `"contract":1` |
 | `kiwibi/v1/<board>/elements` | board → server, retained | `[{"id":"a4c1…","kind":"light","name":"Living room","reachable":true,"state":{"on":"on"}}]`; an element command arrives as `{"type":"light.on","data":{"element":"a4c1…","value":"on"}}` |
 | `kiwibi/v1/<board>/telemetry` | board → server | `{"id":"…","at":"2026-12-17T08:30:00Z","values":{"temperature":21.4}}` |

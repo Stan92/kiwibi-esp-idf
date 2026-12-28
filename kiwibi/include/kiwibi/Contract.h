@@ -113,6 +113,16 @@ namespace kiwibi {
         bool confidential = false;
     };
 
+    // Un état que les objets d'une sorte annoncent, sans que Kiwibi puisse le régler : la porte est
+    // ouverte, la pile est à 85 %. « value » en dit le code (celui de Element::state), le genre,
+    // l'unité et les choix ; se crée avec Choose, Number, Switch ou Text, comme pour un ordre.
+    struct ElementStateInfo
+    {
+        std::string name{};    // « Pile ». Pour un choix, Kiwibi montre seulement le nom du choix.
+        Parameter value{};
+        bool alert = false;    // pour un Switch : « on » est un problème. Kiwibi le montre en rouge, et tait « off ».
+    };
+
     // Une sorte d'objet que la carte porte derrière elle : les ampoules d'une passerelle Zigbee.
     // Ses ordres visent un objet à la fois ; Kiwibi les montre dans une carte à part, une ligne par
     // objet (voir Client::SetElements). Les codes d'ordre du vocabulaire des ampoules (« on »,
@@ -123,6 +133,8 @@ namespace kiwibi {
         std::string name{};    // « Ampoule »
         std::string group{};   // le titre de la carte dans Kiwibi ; vide : le nom
         std::vector<std::pair<std::string, OrderInfo>> orders{};
+        std::vector<ElementStateInfo> states{};   // dans l'ordre d'affichage
+        std::string category{};   // son icône : kiwibi::Category::… (Vocabulary.h) ; vide : Kiwibi choisit
     };
 
     // Les textes d'une langue : une clé (kiwibi::Key) et sa traduction.
@@ -140,6 +152,8 @@ namespace kiwibi {
         std::string Choice(const std::string& order, const std::string& parameter, const std::string& choice);
         std::string Group(const std::string& name);          // un groupe d'ordres, d'après son nom : « Radio »
         std::string Kind(const std::string& kind);           // le nom d'une sorte d'éléments
+        std::string State(const std::string& kind, const std::string& code);   // un état de cette sorte
+        std::string StateChoice(const std::string& kind, const std::string& code, const std::string& choice);
     } // namespace Key
 
     struct Contract
@@ -163,6 +177,7 @@ namespace kiwibi {
     constexpr size_t kMaxAbout = 120;
     constexpr size_t kMaxKinds = 8;          // sortes d'éléments
     constexpr size_t kMaxKindOrders = 16;    // ordres par sorte
+    constexpr size_t kMaxKindStates = 16;    // états décrits par sorte
     std::string WriteContract(const Contract& contract);
 
     // Vrai si Kiwibi gardera cette description. Sinon, il l'écarte sans refuser le contrat.

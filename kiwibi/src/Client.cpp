@@ -12,7 +12,11 @@
 #include "kiwibi/Vocabulary.h"
 #include "Watcher.h"
 
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
 #include "esp_crt_bundle.h"
+#include "esp_flash.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -84,6 +88,24 @@ namespace kiwibi {
             health.uptime = esp_timer_get_time() / 1000000;
             health.lowestHeap = static_cast<int64_t>(esp_get_minimum_free_heap_size());
             return health;
+        }
+
+        Hardware ReadHardware()
+        {
+            Hardware hardware;
+            hardware.chip = ChipName(CONFIG_IDF_TARGET);
+            esp_chip_info_t chip = {};
+            esp_chip_info(&chip);
+            hardware.revision = std::to_string(chip.revision / 100) + "." + std::to_string(chip.revision % 100);
+            hardware.cores = chip.cores;
+            uint32_t bytes = 0;
+            if (esp_flash_get_physical_size(nullptr, &bytes) == ESP_OK)   // nullptr : la flash principale
+            {
+                hardware.flashMb = static_cast<int>(bytes / (1024 * 1024));
+            }
+            hardware.idf = esp_get_idf_version();
+            hardware.built = BuildDay(esp_app_get_description()->date);
+            return hardware;
         }
 
         std::atomic<bool> restartReported{false};   // une fois par démarrage, même si Start est rappelé
@@ -236,6 +258,8 @@ namespace kiwibi {
                    esp_mqtt_client_enqueue(client, topic.c_str(), closed.data(), static_cast<int>(closed.size()), 1, retain, true) >= 0;
         }
 
+        const Hardware hardware = ReadHardware();   // ne change pas tant que le programme tourne
+
         // lastError : seulement dans le premier état d'une liaison.
         void PublishStatus(std::optional<LastError> lastError = std::nullopt)
         {
@@ -251,7 +275,7 @@ namespace kiwibi {
             }
             Health health = ReadHealth();
             health.lastError = lastError;
-            Publish(statusTopic, WriteStatus(version, names, copy, described, health), true);
+            Publish(statusTopic, WriteStatus(version, names, copy, described, health, hardware), true);
         }
 
         // Avant l'état : Kiwibi sait ainsi nommer ce que l'état annonce. Conservé par le serveur.
@@ -552,16 +576,52 @@ namespace kiwibi {
 
     void Client::DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group)
     {
-        state_->contract.kinds.push_back({kind, name, group, {}});
+        ElementKindInfo info;
+        info.kind = kind;
+        info.name = name;
+        info.group = group;
+        state_->contract.kinds.push_back(std::move(info));
+    }
+
+    namespace {
+
+        // La sorte déclarée par DescribeElementKind, ou nullptr : la faute est écrite dans le journal.
+        ElementKindInfo* FindKind(Contract& contract, const std::string& kind, const char* caller)
+        {
+            for (ElementKindInfo& known : contract.kinds)
+            {
+                if (known.kind == kind)
+                {
+                    return &known;
+                }
+            }
+            ESP_LOGE(TAG, "%s « %s » : sorte non declaree (DescribeElementKind d'abord)", caller, kind.c_str());
+            return nullptr;
+        }
+
+    } // namespace
+
+    void Client::DescribeElementState(const std::string& kind, ElementStateInfo info)
+    {
+        if (ElementKindInfo* known = FindKind(state_->contract, kind, "DescribeElementState"))
+        {
+            known->states.push_back(std::move(info));
+        }
+    }
+
+    void Client::SetElementCategory(const std::string& kind, const std::string& category)
+    {
+        if (ElementKindInfo* known = FindKind(state_->contract, kind, "SetElementCategory"))
+        {
+            known->category = category;
+        }
     }
 
     void Client::OnElementOrder(const std::string& kind, const std::string& code, OrderInfo info, ElementOrderHandler handler)
     {
-        auto& kinds = state_->contract.kinds;
-        auto found = std::find_if(kinds.begin(), kinds.end(), [&](const ElementKindInfo& k) { return k.kind == kind; });
-        if (found == kinds.end())
+        ElementKindInfo* found = FindKind(state_->contract, kind, "OnElementOrder");
+        if (found == nullptr)
         {
-            ESP_LOGE(TAG, "OnElementOrder « %s.%s » : sorte non declaree (DescribeElementKind d'abord)", kind.c_str(), code.c_str());
             return;
         }
         found->orders.emplace_back(code, std::move(info));

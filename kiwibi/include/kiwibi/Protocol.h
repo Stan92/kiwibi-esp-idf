@@ -59,7 +59,7 @@ namespace kiwibi {
                            const uint8_t* jpeg, size_t size);
     std::string WriteReply(bool done, const std::string& error);
     // La version de ce composant, envoyée à Kiwibi avec celle du programme. La même que dans idf_component.yml.
-    constexpr const char* kSdkVersion = "0.10.0";
+    constexpr const char* kSdkVersion = "0.11.0";
 
     // Vrai pour une version de la forme « 1.2.0 » : trois nombres séparés par des points.
     bool IsVersion(const std::string& text);
@@ -106,8 +106,23 @@ namespace kiwibi {
         std::optional<LastError> lastError; // envoyée une fois, à la première liaison réussie qui la suit
     };
 
+    // La puce et ce qui a servi à compiler le programme (0.11.0), lus par le composant. La marque de la
+    // carte n'y est pas : la puce ne la connaît pas. Un champ vide, ou à 0, n'est pas envoyé.
+    struct Hardware
+    {
+        std::string chip;       // « ESP32-C6 »
+        std::string revision;   // « 0.2 »
+        int cores = 0;
+        int flashMb = 0;
+        std::string idf;        // la version d'ESP-IDF, « v6.1.1 »
+        std::string built;      // le jour de la compilation, « 2026-12-28 »
+    };
+
+    std::string ChipName(const std::string& target);      // « esp32c6 » → « ESP32-C6 »
+    std::string BuildDay(const std::string& compiled);    // « Dec 28 2026 » (__DATE__) → « 2026-12-28 » ; vide si illisible
+
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
-                            bool described = false, const Health& health = {});
+                            bool described = false, const Health& health = {}, const Hardware& hardware = {});
 
     // Un objet derrière la carte (une ampoule), tel qu'elle l'annonce à Kiwibi.
     struct Element
@@ -116,8 +131,10 @@ namespace kiwibi {
         std::string kind;   // sa sorte, déclarée par DescribeElementKind : « light »
         std::string name;   // vide : Kiwibi montre la sorte et la fin de l'identifiant
         std::optional<bool> reachable;   // vide : pas encore su
-        Fields state;       // les réglages en vigueur, par code d'ordre : « on » → « on », « brightness » → « 80 »
+        Fields state;       // les réglages en vigueur, par code d'ordre (« brightness » → « 80 »), et les états décrits (« contact » → « open »)
         std::optional<std::vector<std::string>> orders;   // les ordres qu'il comprend ; vide : tous ceux de sa sorte
+        std::string maker{};   // facultatif : la marque et le modèle que l'objet donne de lui-même (« SONOFF »,
+        std::string model{};   // « SNZB-04P »). Pour l'administration de Kiwibi seulement. 60 caractères au plus.
 
         bool operator==(const Element&) const = default;
     };
