@@ -70,23 +70,31 @@ int main()
     Check(WriteReply(false, "file pleine") == R"({"status":"failed","error":"file pleine"})", "refus ecrit");
     Check(WriteReply(true, "") == R"({"status":"done"})", "reponse ecrite");
     Check(WriteStatus("1.0.0", {"notify", "switch"}, {{"switch", "on"}}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["notify","switch"],"state":{"switch":"on"}})", "etat ecrit");
 
     Check(WriteStatus("1.0.0", {"blink"}, {}, true) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":["blink"],"state":{},"contract":1})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":["blink"],"state":{},"contract":1})",
           "etat d'une carte qui se decrit");
     Check(WriteStatus("1.0.0", {}, {}, false, {-61, 3600, 51200, std::nullopt}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"wifi":-61,"uptime":3600,"lowest_heap":51200}})",
           "etat avec la sante");
     Check(WriteStatus("1.0.0", {}, {}, false, {std::nullopt, 12, std::nullopt, std::nullopt}) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"uptime":12}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"uptime":12}})",
           "sante sans Wi-Fi");
+
+    Check(WriteStatus("1.0.0", {}, {}, false, {}, {"ESP32-C6", "0.2", 1, 8, "v6.1.1", "2026-12-28"}) ==
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},)"
+              R"("hardware":{"chip":"ESP32-C6","revision":"0.2","cores":1,"flash_mb":8,"idf":"v6.1.1","built":"2026-12-28"}})",
+          "etat avec le materiel");
+    Check(ChipName("esp32c6") == "ESP32-C6" && ChipName("esp32p4") == "ESP32-P4" && ChipName("esp32") == "ESP32", "nom de la puce");
+    Check(BuildDay("Dec 28 2026") == "2026-12-28" && BuildDay("Jan  3 2027") == "2027-01-03", "jour de compilation");
+    Check(BuildDay("").empty() && BuildDay("anF 1 2026").empty() && BuildDay("Dec 45 2026").empty(), "jour illisible : rien");
 
     // La derniere erreur de connexion : envoyee avec la sante, l'heure seulement si la carte la connaissait.
     Health failed;
     failed.lastError = LastError{ConnectionError::WifiPassword, 37, 1798224291};
     Check(WriteStatus("1.0.0", {}, {}, false, failed) ==
-              R"({"online":true,"version":"1.0.0","sdk":"0.10.0","capabilities":[],"state":{},"health":{"last_error":{"code":"wifi_password","count":37,"at":1798224291}}})",
+              R"({"online":true,"version":"1.0.0","sdk":"0.11.0","capabilities":[],"state":{},"health":{"last_error":{"code":"wifi_password","count":37,"at":1798224291}}})",
           "etat avec la derniere erreur");
     failed.lastError = LastError{ConnectionError::Dns, 1, std::nullopt};
     Check(WriteStatus("1.0.0", {}, {}, false, failed).find(R"("last_error":{"code":"dns","count":1})") != std::string::npos,
@@ -230,7 +238,7 @@ int main()
     level.lifetimeSeconds = 90;
     OrderInfo rename{"Nom", {Text("value", 40).Optional().Confidential()}};
     gateway.kinds.push_back({"light", "Ampoule", "Ampoules",
-                             {{"brightness", level}, {"color", {"Couleur", {Color("value")}}}, {"name", rename}}});
+                             {{"brightness", level}, {"color", {"Couleur", {Color("value")}}}, {"name", rename}}, {}, ""});
     const std::string gatewayText = WriteContract(gateway);
     Check(gatewayText ==
               R"({"contract":1,"model":"light_gateway","name":"Passerelle","measures":[],"events":[],"orders":[],)"
@@ -240,8 +248,31 @@ int main()
               R"({"code":"name","name":"Nom","parameters":[{"code":"value","kind":"text","required":false,"max":40,"confidential":true}]}]}]})",
           "contrat avec une sorte d'element");
     Check(ContractWarnings(gateway, gatewayText).empty(), "sorte d'element : rien a signaler");
-    gateway.kinds.push_back({"Bad-Kind", "Autre", "", {}});
+    gateway.kinds.push_back({"Bad-Kind", "Autre", "", {}, {}, ""});
     Check(ContractWarnings(gateway, gatewayText).size() == 1, "une sorte mal nommee est signalee");
+
+    // Les etats decrits : ce qu'un capteur annonce, sans ordre pour le regler.
+    Contract doors;
+    doors.model = "door_gateway";
+    doors.name = "Portes";
+    doors.kinds.push_back({"door", "Porte", "", {},
+                           {{"Porte", Choose("contact", {{"open", "Ouverte"}, {"closed", "Fermee"}})},
+                            {"Pile", Number("battery", 0, 100, "%")},
+                            {"Pile a remplacer", Switch("battery_low"), true}},
+                           Category::Contact});
+    doors.texts.push_back({"en", {{Key::State("door", "battery"), "Battery"}, {Key::StateChoice("door", "contact", "open"), "Open"}}});
+    const std::string doorsText = WriteContract(doors);
+    Check(doorsText ==
+              R"({"contract":1,"model":"door_gateway","name":"Portes","measures":[],"events":[],"orders":[],)"
+              R"("elements":[{"kind":"door","name":"Porte","orders":[],"category":"contact","states":[)"
+              R"({"code":"contact","name":"Porte","kind":"choice","choices":[{"code":"open","name":"Ouverte"},{"code":"closed","name":"Fermee"}]},)"
+              R"({"code":"battery","name":"Pile","kind":"number","unit":"%"},)"
+              R"({"code":"battery_low","name":"Pile a remplacer","kind":"switch","alert":true}]}],)"
+              R"("texts":{"en":{"state:door.battery":"Battery","state:door.contact:open":"Open"}}})",
+          "contrat avec des etats decrits");
+    Check(ContractWarnings(doors, doorsText).empty(), "etats decrits et traduits : rien a signaler");
+    doors.kinds[0].states.push_back({"", Text("Bad")});
+    Check(ContractWarnings(doors, doorsText).size() == 1, "un etat mal nomme est signale");
 
     // La liste des elements.
     std::vector<Element> lights{
@@ -254,6 +285,9 @@ int main()
               R"({"id":"0017880104abcd12","kind":"light","name":"","reachable":false,"orders":["on","remove"]},)"
               R"({"id":"0017880104abcd13","kind":"light","name":""}])",
           "liste des elements ecrite");
+    Check(WriteElements({{"24d660fffe000001", "door", "", true, {}, std::nullopt, "SONOFF", "SNZB-04P"}}) ==
+              R"([{"id":"24d660fffe000001","kind":"door","name":"","reachable":true,"maker":"SONOFF","model":"SNZB-04P"}])",
+          "la marque et le modele d'un capteur");
     Check(WriteElements({}) == "[]", "liste vide : plus aucun element");
     std::string why;
     std::vector<Element> twice{lights[0], lights[0]};

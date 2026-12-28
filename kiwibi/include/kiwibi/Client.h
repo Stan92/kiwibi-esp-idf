@@ -99,6 +99,12 @@ namespace kiwibi {
         // Describe : les sortes font partie du contrat. Sur la radio, une ampoule peut mettre
         // plus d'une minute à répondre : donnez à ses ordres une validité qui le permet (90 s).
         void DescribeElementKind(const std::string& kind, const std::string& name, const std::string& group = "");
+        // Un état que ces objets annoncent dans Element::state, et qu'aucun ordre ne règle. Kiwibi le
+        // montre avec ce nom, sans rien savoir de l'objet :
+        //     DescribeElementState("door", {"Porte", Choose("contact", {{"open", "Ouverte"}, {"closed", "Fermée"}})});
+        void DescribeElementState(const std::string& kind, ElementStateInfo info);
+        // L'icône de ces objets : kiwibi::Category::Contact (Vocabulary.h).
+        void SetElementCategory(const std::string& kind, const std::string& category);
         void OnElementOrder(const std::string& kind, const std::string& code, OrderInfo info, ElementOrderHandler handler);
 
         // La liste complète des objets, dans leur état du moment. Depuis n'importe quelle tâche, et

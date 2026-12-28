@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <memory>
 
@@ -63,6 +64,7 @@ namespace kiwibi {
 
         // Un ordre décrit, dans la liste de la carte ou dans celle d'une sorte d'élément.
         void AddOrder(cJSON* orders, const std::string& code, const OrderInfo& info);
+        void AddChoices(cJSON* field, const std::vector<Choice>& choices);
 
         // « light », « brightness » : minuscules, chiffres et « _ », commençant par une lettre.
         bool IsCode(const std::string& text)
@@ -373,8 +375,43 @@ namespace kiwibi {
 
     bool WorthSaving(const LastError& error) { return error.count > 0 && (error.count & (error.count - 1)) == 0; }
 
+    std::string ChipName(const std::string& target)
+    {
+        constexpr size_t kFamily = 5;   // « esp32 »
+        std::string name;
+        for (const char c : target)
+        {
+            if (name.size() == kFamily)
+            {
+                name += '-';
+            }
+            name += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        return name;
+    }
+
+    std::string BuildDay(const std::string& compiled)
+    {
+        constexpr const char* kMonths = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        char month[4] = {};
+        int day = 0;
+        int year = 0;
+        if (std::sscanf(compiled.c_str(), "%3s %d %d", month, &day, &year) != 3 || day < 1 || day > 31 || year < 2000 || year > 9999)
+        {
+            return "";
+        }
+        const char* found = std::strstr(kMonths, month);
+        if (std::strlen(month) != 3 || found == nullptr || (found - kMonths) % 3 != 0)
+        {
+            return "";
+        }
+        char text[40];   // assez pour trois « int » quelconques : le compilateur ne sait pas qu'ils sont bornés
+        std::snprintf(text, sizeof(text), "%04d-%02d-%02d", year, static_cast<int>((found - kMonths) / 3) + 1, day);
+        return text;
+    }
+
     std::string WriteStatus(const std::string& version, const std::vector<std::string>& capabilities, const Fields& state,
-                            bool described, const Health& health)
+                            bool described, const Health& health, const Hardware& hardware)
     {
         const Json json(cJSON_CreateObject());
         cJSON_AddBoolToObject(json.get(), "online", true);
@@ -415,6 +452,22 @@ namespace kiwibi {
                     cJSON_AddNumberToObject(last, "at", static_cast<double>(*health.lastError->at));
                 }
             }
+        }
+        if (!hardware.chip.empty())
+        {
+            cJSON* values = cJSON_AddObjectToObject(json.get(), "hardware");
+            AddText(values, "chip", hardware.chip);
+            AddText(values, "revision", hardware.revision);
+            if (hardware.cores > 0)
+            {
+                cJSON_AddNumberToObject(values, "cores", hardware.cores);
+            }
+            if (hardware.flashMb > 0)
+            {
+                cJSON_AddNumberToObject(values, "flash_mb", hardware.flashMb);
+            }
+            AddText(values, "idf", hardware.idf);
+            AddText(values, "built", hardware.built);
         }
         return Write(json);
     }
@@ -529,6 +582,25 @@ namespace kiwibi {
                 {
                     AddOrder(list, code, info);
                 }
+                AddText(item, "category", kind.category);
+                if (!kind.states.empty())
+                {
+                    cJSON* states = cJSON_AddArrayToObject(item, "states");
+                    for (const ElementStateInfo& state : kind.states)
+                    {
+                        cJSON* field = cJSON_CreateObject();
+                        cJSON_AddItemToArray(states, field);
+                        cJSON_AddStringToObject(field, "code", state.value.code.c_str());
+                        cJSON_AddStringToObject(field, "name", state.name.c_str());
+                        cJSON_AddStringToObject(field, "kind", state.value.kind.c_str());
+                        AddText(field, "unit", state.value.unit);
+                        if (state.alert)
+                        {
+                            cJSON_AddTrueToObject(field, "alert");
+                        }
+                        AddChoices(field, state.value.choices);
+                    }
+                }
             }
         }
 
@@ -567,6 +639,11 @@ namespace kiwibi {
         }
         std::string Group(const std::string& name) { return "group:" + name; }
         std::string Kind(const std::string& kind) { return "kind:" + kind; }
+        std::string State(const std::string& kind, const std::string& code) { return "state:" + kind + "." + code; }
+        std::string StateChoice(const std::string& kind, const std::string& code, const std::string& choice)
+        {
+            return State(kind, code) + ":" + choice;
+        }
     } // namespace Key
 
     namespace {
@@ -634,6 +711,14 @@ namespace kiwibi {
                 {
                     AddOrderKeys(keys, kind.kind + "." + code, info);
                 }
+                for (const ElementStateInfo& state : kind.states)
+                {
+                    keys.push_back(Key::State(kind.kind, state.value.code));
+                    for (const Choice& choice : state.value.choices)
+                    {
+                        keys.push_back(Key::StateChoice(kind.kind, state.value.code, choice.code));
+                    }
+                }
             }
             return keys;
         }
@@ -647,6 +732,22 @@ namespace kiwibi {
     } // namespace
 
     namespace {
+
+        void AddChoices(cJSON* field, const std::vector<Choice>& choices)
+        {
+            if (choices.empty())
+            {
+                return;
+            }
+            cJSON* list = cJSON_AddArrayToObject(field, "choices");
+            for (const Choice& choice : choices)
+            {
+                cJSON* option = cJSON_CreateObject();
+                cJSON_AddItemToArray(list, option);
+                cJSON_AddStringToObject(option, "code", choice.code.c_str());
+                cJSON_AddStringToObject(option, "name", choice.name.c_str());
+            }
+        }
 
         void AddOrder(cJSON* orders, const std::string& code, const OrderInfo& order)
         {
@@ -692,17 +793,7 @@ namespace kiwibi {
                 {
                     cJSON_AddTrueToObject(field, "confidential");
                 }
-                if (!parameter.choices.empty())
-                {
-                    cJSON* choices = cJSON_AddArrayToObject(field, "choices");
-                    for (const Choice& choice : parameter.choices)
-                    {
-                        cJSON* option = cJSON_CreateObject();
-                        cJSON_AddItemToArray(choices, option);
-                        cJSON_AddStringToObject(option, "code", choice.code.c_str());
-                        cJSON_AddStringToObject(option, "name", choice.name.c_str());
-                    }
-                }
+                AddChoices(field, parameter.choices);
             }
         }
 
@@ -800,6 +891,18 @@ namespace kiwibi {
             {
                 warnings.push_back("sorte « " + kind.kind + " » : " + std::to_string(kind.orders.size()) +
                                    " ordres, Kiwibi refusera le contrat (" + std::to_string(kMaxKindOrders) + " au plus)");
+            }
+            if (kind.states.size() > kMaxKindStates)
+            {
+                warnings.push_back("sorte « " + kind.kind + " » : " + std::to_string(kind.states.size()) +
+                                   " etats, Kiwibi refusera le contrat (" + std::to_string(kMaxKindStates) + " au plus)");
+            }
+            for (const ElementStateInfo& state : kind.states)
+            {
+                if (!IsCode(state.value.code) || state.name.empty())
+                {
+                    warnings.push_back("etat « " + kind.kind + "." + state.value.code + " » : code invalide ou nom absent, Kiwibi refusera le contrat");
+                }
             }
             for (const auto& [code, info] : kind.orders)
             {
@@ -905,6 +1008,8 @@ namespace kiwibi {
                     cJSON_AddItemToArray(orders, cJSON_CreateString(code.c_str()));
                 }
             }
+            AddText(item, "maker", element.maker);
+            AddText(item, "model", element.model);
         }
         std::string written = Write(json);
         if (written.size() > kMaxElementsBytes)
