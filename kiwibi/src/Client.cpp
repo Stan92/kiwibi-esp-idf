@@ -214,7 +214,7 @@ namespace kiwibi {
             if (!Publish(prefix + "elements", payload, true))
             {
                 std::lock_guard<std::mutex> guard(lock);
-                elementsSent.clear();   // à refaire à la prochaine connexion
+                elementsSent.clear();   // à refaire au prochain SetElements, ou à la prochaine connexion
             }
         }
 
@@ -639,12 +639,10 @@ namespace kiwibi {
         }
         {
             std::lock_guard<std::mutex> guard(state_->lock);
-            if (state_->elements == written)
-            {
-                return true;
-            }
             state_->elements = std::move(written);
         }
+        // Même sans changement : un envoi refusé (mémoire ou file pleine) est ainsi refait. Une liste
+        // déjà partie ne repart pas.
         state_->PublishElements();
         return true;
     }
