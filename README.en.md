@@ -2,7 +2,7 @@
 
 # kiwibi-esp-idf
 
-An ESP-IDF component that connects an ESP32 board to **Kiwibi**, a service to monitor and control your devices remotely, from a browser or a phone.
+An ESP-IDF component that connects an ESP32 board to [**Kiwibi**](https://github.com/Stan92/kiwibi), a service to monitor and control your devices remotely, from a browser or a phone.
 
 Your program keeps its sensors and actuators. The component handles the rest: connection, encryption, sending, incoming commands, outages.
 
@@ -15,12 +15,12 @@ Your program keeps its sensors and actuators. The component handles the rest: co
 | publishes its **settings**: volume, brightness, alarm… | shows them and lets you change them |
 | **describes itself**: its model, measurements, commands | builds its page with no prior knowledge |
 
-> **Project status**: version 0.5, the interface may still change. The Kiwibi server is not public yet. The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
+> **Project status**: version 0.11, the interface may still change. The Kiwibi source code is public: [Stan92/kiwibi](https://github.com/Stan92/kiwibi). The [message format](#message-format) is described below, so that you can see what the board sends, or write your own server.
 
 ## Requirements
 
 - ESP-IDF 5.3 or later. Built with version **6.1.1**; other versions have not been tried.
-- An ESP32 board connected to the Internet or to your local network. Tested on **ESP32-P4** and **ESP32-S3**.
+- An ESP32 board connected to the Internet or to your local network. Tested on **ESP32-P4**, **ESP32-S3** and **ESP32-C6**.
 - A **connection code**, given by Kiwibi when you add a device.
 
 The comments in the source code are in French.

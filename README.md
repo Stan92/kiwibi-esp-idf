@@ -2,7 +2,7 @@
 
 # kiwibi-esp-idf
 
-Un composant ESP-IDF qui relie une carte ESP32 à **Kiwibi**, un service pour suivre et commander ses appareils à distance, depuis un navigateur ou un téléphone.
+Un composant ESP-IDF qui relie une carte ESP32 à [**Kiwibi**](https://github.com/Stan92/kiwibi), un service pour suivre et commander ses appareils à distance, depuis un navigateur ou un téléphone.
 
 Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du reste : connexion, chiffrement, envois, ordres reçus, coupures.
 
@@ -15,12 +15,12 @@ Votre programme garde ses capteurs et ses actionneurs. Le composant s'occupe du 
 | annonce ses **réglages** : volume, luminosité, réveil… | les affiche et permet de les changer |
 | **se décrit elle-même** : son modèle, ses mesures, ses ordres | construit sa page sans rien connaître d'avance |
 
-> **État du projet** : version 0.5, l'interface peut encore changer. Le serveur Kiwibi n'est pas encore public. Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
+> **État du projet** : version 0.11, l'interface peut encore changer. Le code de Kiwibi est public : [Stan92/kiwibi](https://github.com/Stan92/kiwibi). Le [format des messages](#format-des-messages) est décrit plus bas, pour comprendre ce que la carte envoie ou écrire votre propre serveur.
 
 ## Ce qu'il faut
 
 - ESP-IDF 5.3 ou plus récent. Compilé avec la version **6.1.1** ; les autres n'ont pas été essayées.
-- Une carte ESP32 avec une connexion à Internet ou au réseau local. Essayé sur **ESP32-P4** et **ESP32-S3**.
+- Une carte ESP32 avec une connexion à Internet ou au réseau local. Essayé sur **ESP32-P4**, **ESP32-S3** et **ESP32-C6**.
 - Un **code de connexion**, donné par Kiwibi quand on y ajoute un appareil.
 
 ## Installation
